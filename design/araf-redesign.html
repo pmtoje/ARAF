@@ -350,6 +350,61 @@ dialog.notice::backdrop { background: rgb(10 11 14 / 45%); backdrop-filter: blur
   .bottom .b { position: absolute; top: 2px; left: 55%; background: var(--danger); color: #fff; font-size: 10px; border-radius: 99px; padding: 0 5px; font-weight: 700; }
   .actionp .stickybar { position: sticky; bottom: 70px; }
 }
+
+/* ARAF Intelligence: an assessment ARAF completed on its own. */
+.sysband { display: flex; gap: 16px; align-items: flex-start; padding: 18px 20px; border-left: 4px solid var(--ink); }
+.sysband .ic { width: 40px; height: 40px; border-radius: 10px; background: var(--ink); color: var(--action); display: grid; place-items: center; flex: none; }
+.sysband .ic svg { width: 22px; height: 22px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.sysband h2 { font-family: var(--display); font-size: 17px; font-weight: 800; margin: 0 0 4px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.sysband p { margin: 0; color: var(--ink-2); font-size: 14px; }
+.sysband .meta { display: flex; gap: 6px 16px; flex-wrap: wrap; margin-top: 10px; font-size: 12.5px; color: var(--muted); }
+.sysband .meta b { color: var(--ink); font-weight: 600; }
+.verdict { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 18px; padding: 20px; align-items: start; }
+.verdict .g { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.verdict .g .grade { width: 56px; height: 56px; font-size: 28px; border-radius: 12px; }
+.verdict h3 { font-family: var(--display); font-size: 21px; font-weight: 800; letter-spacing: -0.02em; margin: 2px 0 8px; }
+.verdict .rec { border-left: 3px solid var(--accent); padding: 2px 0 2px 12px; margin: 0; font-size: 14px; color: var(--ink-2); }
+.figs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); border-top: 1px solid var(--line); }
+.figs > div { padding: 14px 20px; border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.figs > div:last-child { border-right: 0; }
+.figs .v { font-family: var(--display); font-size: 18px; font-weight: 800; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.flow { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.flow li { position: relative; padding-top: 18px; font-size: 13px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.flow li::before { content: ""; position: absolute; top: 0; left: 0; width: 12px; height: 12px; border-radius: 50%; background: var(--success); box-shadow: 0 0 0 3px var(--success-bg); }
+.flow li::after { content: ""; position: absolute; top: 5px; left: 18px; right: -4px; height: 2px; background: var(--success-bg); }
+.flow li:last-child::after { display: none; }
+.flow b { font-weight: 600; }
+.watch { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.watch li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; padding: 12px 14px; border-radius: var(--r); background: var(--warn-bg); }
+.watch li .pill { grid-row: span 2; align-self: start; }
+.watch li b { font-weight: 600; }
+.watch li span.small { color: var(--ink-2); }
+.reassure { margin: 12px 0 0; font-size: 13.5px; color: var(--ink-2); }
+.reassure b { color: var(--success); }
+details.allc { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 10px; }
+details.allc summary { cursor: pointer; font-weight: 600; font-size: 13.5px; }
+.ctable { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
+.ctable td { padding: 7px 4px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.ctable td:last-child { text-align: right; white-space: nowrap; }
+.decided { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.decided ul { margin: 6px 0 0; padding-left: 18px; font-size: 13.5px; color: var(--ink-2); display: flex; flex-direction: column; gap: 4px; }
+.confirm { padding: 14px 20px; display: flex; flex-direction: column; gap: 8px; border-bottom: 1px solid var(--line); }
+.confirm .opt { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r); font: inherit; font-size: 13.5px; text-align: left; color: var(--ink); background: var(--surface); cursor: pointer; width: 100%; }
+.confirm .opt[aria-pressed="true"] { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
+.confirm .opt .r { width: 16px; height: 16px; border-radius: 50%; border: 1.5px solid var(--line-strong); flex: none; margin-top: 2px; }
+.confirm .opt[aria-pressed="true"] .r { border: 5px solid var(--ink); }
+@media (max-width: 1080px) { .figs { grid-template-columns: repeat(3, minmax(0, 1fr)); } .figs > div:nth-child(3) { border-right: 0; } .figs > div:nth-child(-n+3) { border-bottom: 1px solid var(--line); } }
+@media (max-width: 760px) {
+  .figs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .figs > div { border-right: 1px solid var(--line) !important; border-bottom: 1px solid var(--line); }
+  .figs > div:nth-child(2n) { border-right: 0 !important; }
+  .flow { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .flow li { padding: 0 0 0 24px; } .flow li::after { display: none; }
+  .verdict { grid-template-columns: minmax(0, 1fr); }
+  .verdict .g { flex-direction: row; }
+  .decided { grid-template-columns: minmax(0, 1fr); }
+  .sysband { flex-direction: column; }
+}
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 </style>
 
@@ -368,13 +423,14 @@ dialog.notice::backdrop { background: rgb(10 11 14 / 45%); backdrop-filter: blur
   <symbol id="i-store" viewBox="0 0 24 24"><path d="M4 9 5.5 4h13L20 9M4 9h16v2a3 3 0 0 1-5.3 2 3 3 0 0 1-5.4 0A3 3 0 0 1 4 11zM5 13v7h14v-7"/></symbol>
   <symbol id="i-brief" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M3 13h18"/></symbol>
   <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/></symbol>
+  <symbol id="i-cpu" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9.5 10h5v4h-5zM9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></symbol>
   <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
 </svg>
 
 <div class="pbar" role="region" aria-label="Design preview controls">
   <strong>ARAF redesign</strong><span class="tag">Design preview · example data</span>
   <nav aria-label="Screens">
-    <a href="#overview">Overview</a><a href="#queue">Action Queue</a><a href="#request">Request</a><a href="#new">New request</a><a href="#notice">Return notice</a>
+    <a href="#overview">Overview</a><a href="#queue">Action Queue</a><a href="#request">Request</a><a href="#intel">ARAF Intelligence</a><a href="#new">New request</a><a href="#notice">Return notice</a>
   </nav>
   <span class="sp"></span>
   <button type="button" id="theme" aria-label="Switch light or dark">Light / dark</button>
@@ -511,7 +567,7 @@ dialog.notice::backdrop { background: rgb(10 11 14 / 45%); backdrop-filter: blur
       <div class="rgrid">
         <div class="stack">
           <div class="tabs" role="tablist" aria-label="Request sections">
-            <button role="tab" aria-selected="true">Overview</button><button role="tab" aria-selected="false">Documents<span class="c">11</span></button><button role="tab" aria-selected="false">Assessment</button><button role="tab" aria-selected="false">Risk report</button><button role="tab" aria-selected="false">Activity</button>
+            <button role="tab" aria-selected="true">Overview</button><button role="tab" aria-selected="false">Documents<span class="c">11</span></button><button role="tab" aria-selected="false">Assessment</button><button role="tab" aria-selected="false" data-go="intel">ARAF Intelligence</button><button role="tab" aria-selected="false">Activity</button>
           </div>
           <section class="card facts" aria-label="Key figures">
             <div><p class="eyebrow">DSR</p><span class="v">20.5%</span><span class="gauge" title="Limit 30%"><i style="width:68%"></i><b style="left:100%"></b></span><span class="small muted">Limit 30%</span></div>
@@ -566,6 +622,119 @@ dialog.notice::backdrop { background: rgb(10 11 14 / 45%); backdrop-filter: blur
     </main>
 
     <!-- NEW -->
+    <!-- ARAF INTELLIGENCE: credit assessed independently by the system -->
+    <main class="page" id="v-intel" data-view hidden>
+      <div class="rhead">
+        <div class="crumbs"><a href="#queue">Action Queue</a> / ARAF-2026-001121</div>
+        <div class="rtitle">
+          <div class="l">
+            <h1 class="tnum">ARAF-2026-001121</h1>
+            <span class="cust">Amina Bello trading as Amina Fabrics</span>
+            <div class="pills"><span class="pill gold">First credit review</span><span class="pill plain">Vendor Financing</span><span class="pill plain">Route 1</span></div>
+          </div>
+          <div class="bigamt"><p class="eyebrow">Requested</p><span class="v">₦2,000,000.00</span><p class="small muted" style="margin:2px 0 0">12 months · Standard 23%</p></div>
+        </div>
+      </div>
+      <div class="rgrid">
+        <div class="stack">
+          <div class="tabs" role="tablist" aria-label="Request sections">
+            <button role="tab" aria-selected="false" data-go="request">Overview</button><button role="tab" aria-selected="false">Documents<span class="c">11</span></button><button role="tab" aria-selected="false">Assessment</button><button role="tab" aria-selected="true">ARAF Intelligence</button><button role="tab" aria-selected="false">Activity</button>
+          </div>
+
+          <section class="card sysband" aria-labelledby="sys-h">
+            <span class="ic"><svg><use href="#i-cpu"/></svg></span>
+            <div>
+              <h2 id="sys-h">Assessed independently by ARAF <span class="pill good">Complete</span><span class="pill plain">Example data</span></h2>
+              <p>ARAF read 12 months of statements from 2 accounts, worked out the figures, checked them against the Vendor Financing credit policy and wrote this report on its own. No one on the request entered or changed these figures.</p>
+              <div class="meta"><span>Completed <b>28 Nov, 01:07</b></span><span>Policy <b>Vendor Financing 2026.3</b></span><span>Analysis <b>version 1</b></span><span>Report PDF <b>in Documents</b></span></div>
+            </div>
+          </section>
+
+          <section class="card" aria-labelledby="ver-h">
+            <div class="verdict">
+              <div class="g"><span class="grade">B</span><span class="small muted">Moderate risk</span></div>
+              <div>
+                <p class="eyebrow">ARAF's recommendation</p>
+                <h3 id="ver-h">Supports ₦2,000,000 over 12 months, within policy</h3>
+                <p class="rec">Recommend approval as requested. The monthly repayment is 20.5% of recognised monthly turnover, under the 30% limit, and income was steady in every month.</p>
+              </div>
+            </div>
+            <div class="figs">
+              <div><p class="eyebrow">Recognised turnover</p><span class="v">₦1,000,000</span><span class="small muted">per month, after policy rules</span></div>
+              <div><p class="eyebrow">Monthly repayment</p><span class="v">₦205,000</span><span class="small muted">12 months at 23%</span></div>
+              <div><p class="eyebrow">DSR</p><span class="v">20.5%</span><span class="gauge" title="Limit 30%"><i style="width:68%"></i><b style="left:100%"></b></span><span class="small muted">Limit 30%</span></div>
+              <div><p class="eyebrow">Most it supports</p><span class="v">₦2.9m</span><span class="small muted">at the 30% limit</span></div>
+              <div><p class="eyebrow">Statements</p><span class="v">12 of 12</span><span class="small muted">months covered</span></div>
+            </div>
+          </section>
+
+          <section class="card" aria-labelledby="att-h"><header><h2 id="att-h">Needs your attention</h2><span class="small muted">2 of 24 checks</span></header>
+            <div class="body">
+              <ul class="watch">
+                <li><span class="pill warn">Watch</span><b>Cash deposits are 38% of all credits</b><span class="small">Policy flags anything above 30%. Ask the customer where the cash sales come from.</span></li>
+                <li><span class="pill warn">Watch</span><b>1 returned item: ₦45,000 on 14 Aug</b><span class="small">One returned payment in 12 months. Ask what happened.</span></li>
+              </ul>
+              <p class="reassure"><b>Reassuring:</b> credits in all 12 months · no gambling or loan-app debits · no repayments to other lenders · balance never below zero.</p>
+              <details class="allc"><summary>All 24 checks</summary>
+                <table class="ctable"><tbody>
+                  <tr><td>Income in every month</td><td><span class="pill good">Pass</span></td></tr>
+                  <tr><td>Statement covers the last 12 months</td><td><span class="pill good">Pass</span></td></tr>
+                  <tr><td>Account name matches the customer</td><td><span class="pill good">Pass</span></td></tr>
+                  <tr><td>DSR within the 30% limit</td><td><span class="pill good">Pass</span></td></tr>
+                  <tr><td>Cash deposits share of credits</td><td><span class="pill warn">Watch</span></td></tr>
+                  <tr><td>Returned items</td><td><span class="pill warn">Watch</span></td></tr>
+                  <tr><td class="muted" colspan="2">and 18 more, all passed</td></tr>
+                </tbody></table>
+              </details>
+            </div>
+          </section>
+
+          <section class="card" aria-labelledby="how-h"><header><h2 id="how-h">How ARAF reached this</h2><span class="small muted">15 minutes, no one involved</span></header>
+            <div class="body">
+              <ol class="flow">
+                <li><b>Statements received</b><span class="small muted">00:52 · 2 PDFs from the request</span></li>
+                <li><b>Read and analysed</b><span class="small muted">00:58 · Automatic Statement Analysis</span></li>
+                <li><b>Checked against policy</b><span class="small muted">01:05 · 24 checks, 2 to watch</span></li>
+                <li><b>Report written</b><span class="small muted">01:07 · Credit Risk Report v1</span></li>
+              </ol>
+            </div>
+          </section>
+
+          <section class="card" aria-labelledby="dec-h"><header><h2 id="dec-h">What ARAF decided, and what it did not</h2></header>
+            <div class="body decided">
+              <div><p class="eyebrow">ARAF did</p><ul><li>Worked out the figures from the statements</li><li>Applied the approved credit policy as written</li><li>Recommended an outcome and flagged what to check</li></ul></div>
+              <div><p class="eyebrow">ARAF did not</p><ul><li>Approve or decline the facility: that is your decision</li><li>Change any policy limit or make exceptions</li><li>Use anything other than the request's own documents</li></ul></div>
+            </div>
+          </section>
+        </div>
+
+        <aside class="card actionp" aria-labelledby="iact-h">
+          <div class="hd"><p class="eyebrow">Your action</p><h2 id="iact-h">First credit review</h2><span class="small muted">Assigned 28 Nov, 01:07 · Credit Officer 1</span></div>
+          <div class="confirm" role="radiogroup" aria-label="Your view of ARAF's figures">
+            <p class="eyebrow">ARAF's figures</p>
+            <button type="button" class="opt" aria-pressed="true"><span class="r"></span><span><b>Confirm</b><br><span class="small muted">I checked them against the statements</span></span></button>
+            <button type="button" class="opt" aria-pressed="false"><span class="r"></span><span><b>Adjust a figure</b><br><span class="small muted">Give the reason; ARAF keeps its original beside yours</span></span></button>
+          </div>
+          <div class="chk">
+            <div class="prog"><span>Before you decide</span><b class="tnum">3 of 4 done</b></div>
+            <div class="meter" style="height:6px"><i style="width:75%;background:var(--success)"></i></div>
+            <ul>
+              <li class="ok"><span class="tick">✓</span>Statements analysed by ARAF</li>
+              <li class="ok"><span class="tick">✓</span>Beneficiary verified</li>
+              <li class="ok"><span class="tick">✓</span>2 watch items read</li>
+              <li class="todo"><span class="tick"></span>3 credit reports<a href="#intel">Upload</a></li>
+            </ul>
+          </div>
+          <div class="decide">
+            <label for="icmt">Your recommendation</label>
+            <textarea id="icmt" placeholder="e.g. Agree with ARAF. Customer explained the cash sales (market stall)."></textarea>
+            <div class="dual stickybar"><button class="btn btn-primary btn-lg" type="button" disabled>Approve credit review</button><button class="btn btn-lg" type="button" aria-label="More decisions">Return ▾</button></div>
+            <p class="small muted" style="margin:0">The decision is yours. ARAF's assessment is kept with the request whatever you decide.</p>
+          </div>
+        </aside>
+      </div>
+    </main>
+
     <main class="page" id="v-new" data-view hidden>
       <div class="phead"><div><p class="eyebrow">Requests</p><h1>New financing request</h1><p>Six short steps. Your progress saves as you go.</p></div></div>
       <ol class="steps" style="margin:0;padding:0" aria-label="Steps"><li class="now">Customer</li><li>Product</li><li>Customer details</li><li>Facility</li><li>Documents</li><li>Review and submit</li></ol>
@@ -638,7 +807,8 @@ document.querySelectorAll(".seg button").forEach(b => b.addEventListener("click"
   document.querySelectorAll(".seg button").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
   drawQueue(b.dataset.f);
 }));
-document.querySelectorAll(".tabs button").forEach(b => b.addEventListener("click", () => document.querySelectorAll(".tabs button").forEach(x => x.setAttribute("aria-selected", String(x === b)))));
+document.querySelectorAll(".tabs button").forEach(b => b.addEventListener("click", () => { if (b.dataset.go) { location.hash = b.dataset.go; return; } b.parentElement.querySelectorAll("button").forEach(x => x.setAttribute("aria-selected", String(x === b))); }));
+document.querySelectorAll(".confirm .opt").forEach(b => b.addEventListener("click", () => document.querySelectorAll(".confirm .opt").forEach(x => x.setAttribute("aria-pressed", String(x === b)))));
 document.querySelectorAll(".choice").forEach(b => b.addEventListener("click", () => document.querySelectorAll(".choice").forEach(x => x.setAttribute("aria-pressed", String(x === b)))));
 
 const cmt = document.getElementById("cmt"), cm = document.getElementById("cm"), ct = document.getElementById("cmt-t"), ap = document.getElementById("approve");
@@ -663,12 +833,13 @@ dlg.querySelectorAll(".det a").forEach(a => a.addEventListener("click", () => dl
 
 function show() {
   let v = (location.hash || "#overview").slice(1);
-  if (!["overview", "queue", "request", "new", "notice"].includes(v)) v = "overview";
+  if (!["overview", "queue", "request", "intel", "new", "notice"].includes(v)) v = "overview";
   const base = v === "notice" ? "queue" : v;
   document.querySelectorAll("[data-view]").forEach(el => el.hidden = el.id !== "v-" + base);
   document.querySelectorAll(".pbar nav a").forEach(a => a.getAttribute("href") === "#" + v ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
-  document.querySelectorAll("[data-nav]").forEach(a => a.dataset.nav === base ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
-  document.getElementById("roleName").textContent = base === "request" || base === "queue" ? "Credit Officer 1" : "Relationship Manager";
+  const navBase = base === "intel" ? "request" : base;
+  document.querySelectorAll("[data-nav]").forEach(a => a.dataset.nav === navBase ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
+  document.getElementById("roleName").textContent = base === "request" || base === "intel" || base === "queue" ? "Credit Officer 1" : "Relationship Manager";
   if (v === "notice") { if (!dlg.open) dlg.showModal(); } else if (dlg.open) dlg.close();
   window.scrollTo(0, 0);
 }
