@@ -669,7 +669,7 @@ export async function RetailActionPanel({ c, task, doneHref }: { c: Case; task: 
       break;
     }
     case "INITIATOR_CORRECTION":
-      body.push(<p key="t" className="small" style={{ margin: 0 }}>Correct the application and resubmit. Changes to principal, tenor, structure, repayment capacity, vendor or beneficiary invalidate earlier approvals and restart the business review.</p>);
+      body.push(<p key="t" className="small" style={{ margin: 0 }}>Correct the application and resubmit. It goes straight back to the person who returned it; any change to the amount, tenor, structure, vendor or beneficiary is shown to them.</p>);
       body.push(<Link key="l" className="btn btn-primary" href={`/requests/${app.id}/edit`}>Edit and resubmit</Link>);
       break;
     case "OFFER_PREPARATION": {

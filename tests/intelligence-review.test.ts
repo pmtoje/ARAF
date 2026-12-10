@@ -130,6 +130,40 @@ describe("ARAF Intelligence auto-review", () => {
     }
   });
 
+  it("after a person returns it, a resubmission goes back to that person even when ARAF still finds a point to fix", async () => {
+    process.env.PERICULUM_ENABLED = "true";
+    resetFixtureVendor();
+    setPericulumFetchForTests(fixtureFetch);
+    try {
+      const id = await vf({ submit: false, skipDocs: ["BANK_STATEMENT"] });
+      const rmCtx = await ctxFor(RM);
+      const today = lagosDate(new Date());
+      await uploadDocument(rmCtx, { applicationId: id, category: "BANK_STATEMENT", filename: "statement.pdf", data: makePdf(STATEMENT(";returnedCheques=2")), meta: { coverageFrom: addDaysToDateString(today, -400), coverageTo: addDaysToDateString(today, -1) } });
+      await passRetailCreditChecks(rmCtx, id);
+      await submitApplication(rmCtx, id, randomUUID());
+      // The Team Lead acts before the statement analysis finishes, so the High risk it finds is flagged, not returned.
+      await act(id, "RECOMMEND", { reason: "Analysis verified; certified for credit.", visitComments: "Management visit completed; business operating as described.", rmPhotoConfirmed: true });
+      await runWorker();
+      expect((await latestReview(db, id))!).toMatchObject({ verdict: "FIX", returned: false });
+      const uh = await openTaskOf(id);
+      expect(uh.stage).toBe("UNIT_HEAD_REVIEW");
+      // The Unit Head returns it for something else; the RM corrects and resubmits.
+      await act(id, "RETURN", { reason: "Attach the vendor's latest invoice." });
+      expect((await openTaskOf(id)).stage).toBe("INITIATOR_CORRECTION");
+      const out = await act(id, "RESUBMIT", {});
+      const back = await openTaskOf(id);
+      expect(back).toMatchObject({ stage: "UNIT_HEAD_REVIEW", assignee_id: uh.assignee_id });
+      const r = (await latestReview(db, id))!;
+      expect(r).toMatchObject({ trigger: "RESUBMITTED", verdict: "FIX", returned: false });
+      expect(JSON.stringify(out)).toMatch(/gone back to the person who returned it/);
+      // Never bounced back to the RM by ARAF.
+      expect((await db.query("SELECT count(*)::int AS n FROM corrections WHERE application_id = $1 AND requested_by IS NULL", [id])).rows[0].n).toBe(0);
+    } finally {
+      setPericulumFetchForTests(null);
+      delete process.env.PERICULUM_ENABLED;
+    }
+  });
+
   it("Justify: a second request for the same customer must be explained before the reviewer can move it on", async () => {
     await vf();
     const id = await vf({ amountKobo: N(8_000_000), proposedMonthlyKobo: N(800_000) });

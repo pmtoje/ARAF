@@ -1128,8 +1128,12 @@ export async function invalidateCreditApprovals(tx: Tx, ctx: Ctx, app: AppRow, w
 
 async function resubmitByInitiator(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow): Promise<string> {
   if (app.workflow === "RETAIL") {
+    // A return made by a person goes back to that person on resubmission, whatever ARAF Intelligence now finds:
+    // it flags its points to them and they decide. Only a return ARAF Intelligence made itself can be returned again.
+    const raisedBy = app.active_correction_id ? (await tx.query<{ requested_by: string | null }>("SELECT requested_by FROM corrections WHERE id = $1", [app.active_correction_id])).rows[0] : null;
+    const byPerson = !!raisedBy?.requested_by;
     const message = await retailResubmit(tx, ctx, app, task);
-    const intel = await (await import("./intelligence-review")).runAutoReview(tx, ctx, app, "RESUBMITTED");
+    const intel = await (await import("./intelligence-review")).runAutoReview(tx, ctx, app, "RESUBMITTED", { mayReturn: !byPerson });
     return intel ? `${message} ${intel.message}` : message;
   }
   // Follow the initiator's current state/team: a move during the correction must not re-route to the old state.
