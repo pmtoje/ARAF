@@ -96,6 +96,7 @@ const LABELS: Record<string, [string, AuditCategory]> = {
   DISBURSEMENT_ATTEMPT_UNCERTAIN: ["Payment outcome uncertain", "Disbursement"],
   DISBURSEMENT_ATTEMPT_RESOLVED: ["Uncertain payment verified", "Disbursement"],
   FACILITY_BOOKED: ["Facility booked", "Disbursement"],
+  TRANSACTION_CONCLUSION_CONFIRMED: ["Transaction conclusion confirmed (booked and closed)", "Disbursement"],
   PAYMENT_INITIATED: ["Payment initiated", "Disbursement"],
   PAYMENT_CONFIRMED: ["Payment confirmed", "Disbursement"],
   PAYMENT_RECONCILED: ["Payment reconciled", "Disbursement"],

@@ -5,7 +5,7 @@ import { toActionError, type ActionState } from "../../_lib/action";
 import { createRetailDraft, saveRetailDraft, saveProposal, requestException, decideException, recordFinalAssessment, withdrawApplication, setSuspension, type ProposalContent } from "@/server/domain/retail";
 import { submitApplication, performTaskAction } from "@/server/domain/workflow";
 import { proposeBeneficiary } from "@/server/domain/vendors";
-import { recordPaymentEvent, recordFulfilmentTask, recordRepayment, recordServicingAction, closeFacility, decideRestructure } from "@/server/domain/retail-ops";
+import { recordPaymentEvent, recordFulfilmentTask, recordRepayment, recordServicingAction, closeFacility, decideRestructure, confirmTransactionConclusion } from "@/server/domain/retail-ops";
 import { reviewDocument } from "@/server/domain/documents";
 import { currentLowScores, runRetailCreditCheck } from "@/server/domain/retail-credit";
 import { acknowledgeCreditException, proceedWithReason } from "@/server/domain/credit-exception";
@@ -237,6 +237,16 @@ export async function suspensionAction(_p: ActionState, fd: FormData): Promise<A
     const suspend = str(fd, "mode") === "suspend";
     await setSuspension(ctx, str(fd, "applicationId"), suspend, str(fd, "reason"));
     return { ok: true, message: suspend ? "Request suspended." : "Request resumed.", nonce: Date.now() };
+  } catch (e) {
+    return toActionError(e);
+  }
+}
+
+export async function concludeTransactionAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  const { ctx } = await requireUser();
+  try {
+    await confirmTransactionConclusion(ctx, str(fd, "applicationId"), str(fd, "reason"));
+    return { ok: true, message: "Transaction conclusion confirmed. It now shows as booked and closed.", nonce: Date.now() };
   } catch (e) {
     return toActionError(e);
   }

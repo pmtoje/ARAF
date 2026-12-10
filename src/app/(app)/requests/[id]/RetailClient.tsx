@@ -7,6 +7,7 @@ import { taskActionAction } from "../actions";
 import { VerifyButton, type VerifyProps } from "@/components/VerifyDialog";
 import {
   closeFacilityAction,
+  concludeTransactionAction,
   decideExceptionAction,
   finalAssessmentAction,
   fulfilmentTaskAction,
@@ -423,7 +424,7 @@ export function DocReview({ documentId }: { documentId: string }) {
   );
 }
 
-export function ReasonForm({ kind, hidden, label, danger }: { kind: "withdraw" | "suspend" | "resume"; hidden: Hidden; label: string; danger?: boolean }) {
+export function ReasonForm({ kind, hidden, label, danger, help }: { kind: "withdraw" | "suspend" | "resume" | "conclude"; hidden: Hidden; label: string; danger?: boolean; help?: string }) {
   const [open, setOpen] = useState(false);
   if (!open)
     return (
@@ -432,10 +433,11 @@ export function ReasonForm({ kind, hidden, label, danger }: { kind: "withdraw" |
       </button>
     );
   return (
-    <ActionForm action={kind === "withdraw" ? withdrawAction : suspensionAction}>
-      <Hiddens h={{ ...hidden, ...(kind === "withdraw" ? {} : { mode: kind }) }} />
+    <ActionForm action={kind === "withdraw" ? withdrawAction : kind === "conclude" ? concludeTransactionAction : suspensionAction}>
+      <Hiddens h={{ ...hidden, ...(kind === "withdraw" || kind === "conclude" ? {} : { mode: kind }) }} />
+      {help ? <p className="small muted" style={{ margin: 0 }}>{help}</p> : null}
       <div className="field">
-        <label htmlFor={`rf-${kind}`}>{label}: reason</label>
+        <label htmlFor={`rf-${kind}`}>{kind === "conclude" ? "Note for the record" : `${label}: reason`}</label>
         <textarea id={`rf-${kind}`} name="reason" required minLength={5} rows={2} />
       </div>
       <div className="row">

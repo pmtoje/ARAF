@@ -548,6 +548,33 @@ export async function closeFacility(ctx: Ctx, facilityId: string) {
   });
 }
 
+/**
+ * Super Admin: confirm the conclusion of a transaction that has been confirmed completed. The request is marked
+ * booked and closed (it shows under Closed on Booked Requests). Only the transaction process is closed: the
+ * facility itself stays open for repayment until it is settled and closed by Collections.
+ */
+export async function confirmTransactionConclusion(ctx: Ctx, appId: string, note: string) {
+  const actor = ctx.actor;
+  if (!actor) throw forbidden();
+  const why = (note ?? "").trim();
+  if (why.length < 5) throw invalid("Add a short note for the record.", { reason: "At least 5 characters." });
+  return withTx(async (tx) => {
+    if (!(await holdsRole(tx, actor.staffId, "SUPER_ADMIN"))) throw forbidden("Only a Super Admin can confirm a transaction's conclusion.");
+    const app = await lockApp(tx, appId);
+    if (app.stage === "CLOSED") throw conflict("This transaction is already booked and closed.");
+    if (app.stage !== "COMPLETED") throw gate("Only a transaction that has been confirmed completed can be concluded.");
+    const booked = (await tx.query<{ booking_ref: string | null }>("SELECT booking_ref FROM facilities WHERE application_id = $1", [appId])).rows[0];
+    const disbursed = (await tx.query("SELECT 1 FROM disbursements WHERE application_id = $1 LIMIT 1", [appId])).rowCount;
+    if (!booked || !disbursed) throw gate("No booking and disbursement are recorded on this transaction, so it cannot be shown as booked.");
+    await tx.query("UPDATE applications SET closed_at = coalesce(closed_at, $2), retention_until = coalesce(retention_until, $3), repayment_prompts_active_at = coalesce(repayment_prompts_active_at, $2) WHERE id = $1", [appId, ctx.now, retentionDate(ctx.now)]);
+    app.status = "CLOSED";
+    await moveTo(tx, ctx, app, "CLOSED", null, why);
+    await audit(tx, ctx, { action: "TRANSACTION_CONCLUSION_CONFIRMED", actorRole: "SUPER_ADMIN", applicationId: appId, stage: "CLOSED", reason: why, details: { bookingRef: booked.booking_ref } });
+    await persistApp(tx, app, ctx.now);
+    return { closedAt: ctx.now.toISOString() };
+  });
+}
+
 export async function caseFacility(q: Db, appId: string) {
   return (await q.query<FacilityRow>("SELECT * FROM facilities WHERE application_id = $1", [appId])).rows[0] ?? null;
 }

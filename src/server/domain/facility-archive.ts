@@ -86,7 +86,7 @@ export async function runFacilityArchives(now = new Date()): Promise<number> {
   // Only facilities completed after this feature was released (earlier ones already went through the closure pack).
   const apps = (
     await db.query<{ id: string }>(
-      `SELECT id FROM applications WHERE stage = 'COMPLETED' AND (records_status IS NULL OR records_status = 'FAILED')
+      `SELECT id FROM applications WHERE (stage = 'COMPLETED' OR (stage = 'CLOSED' AND workflow = 'RETAIL')) AND (records_status IS NULL OR records_status = 'FAILED')
           AND completed_at >= COALESCE((SELECT applied_at FROM schema_migrations WHERE name = '045_platform_completion.sql'), now())
         ORDER BY completed_at LIMIT 10`,
     )
@@ -97,14 +97,14 @@ export async function runFacilityArchives(now = new Date()): Promise<number> {
       if (await archiveOne(a.id, now)) n++;
     } catch (e) {
       console.error("[facility-archive]", a.id, e);
-      await db.query("UPDATE applications SET records_status = 'FAILED' WHERE id = $1 AND stage = 'COMPLETED'", [a.id]);
+      await db.query("UPDATE applications SET records_status = 'FAILED' WHERE id = $1 AND stage IN ('COMPLETED','CLOSED')", [a.id]);
     }
   }
   return n;
 }
 
 export async function archiveOne(appId: string, now = new Date()): Promise<boolean> {
-  const claim = await db.query("UPDATE applications SET records_status = 'PREPARING_ARCHIVE' WHERE id = $1 AND stage = 'COMPLETED' AND (records_status IS NULL OR records_status = 'FAILED') RETURNING *", [appId]);
+  const claim = await db.query("UPDATE applications SET records_status = 'PREPARING_ARCHIVE' WHERE id = $1 AND (stage = 'COMPLETED' OR (stage = 'CLOSED' AND workflow = 'RETAIL')) AND (records_status IS NULL OR records_status = 'FAILED') RETURNING *", [appId]);
   const app = claim.rows[0];
   if (!app) return false;
   const built = await buildFacilityArchive(db, app);
