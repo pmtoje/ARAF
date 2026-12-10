@@ -7,6 +7,7 @@ import { auditOutsideTx } from "@/server/audit";
 import { caseAccess } from "@/server/domain/access";
 import { readArchive } from "@/server/domain/facility-archive";
 import { DomainError } from "@/server/errors";
+import { contentDisposition } from "@/lib/download";
 
 /** Facility archive download: live session and case access, audited. */
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -28,7 +29,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     await auditOutsideTx(ctx, { action: "ARCHIVE_DOWNLOAD", applicationId: appId, details: { archiveId: id, capacities: access.capacities } });
     return new NextResponse(new Uint8Array(data), {
       status: 200,
-      headers: { "Content-Type": "application/zip", "Content-Disposition": `attachment; filename="${String(archive.filename).replace(/"/g, "")}"`, "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" },
+      headers: { "Content-Type": "application/zip", "Content-Disposition": contentDisposition(String(archive.filename)), "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" },
     });
   } catch (e) {
     if (e instanceof DomainError) return new NextResponse(e.message, { status: e.code === "NOT_FOUND" ? 404 : 403 });

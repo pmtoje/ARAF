@@ -30,7 +30,7 @@ export default async function Booked({ searchParams }: { searchParams: Promise<R
       (!sp.to || String(r.disbursed_on instanceof Date ? r.disbursed_on.toISOString() : r.disbursed_on).slice(0, 10) <= sp.to),
   );
   const totalDisbursed = rows.reduce((s, r) => s + Number(r.disbursed_kobo), 0);
-  const pendingVendor = rows.filter((r) => !r.vendor_confirmed_at).length;
+  const pendingVendor = rows.filter((r) => r.status !== "CLOSED" && !r.vendor_confirmed_at).length;
   const filtered = rows.length !== all.length;
   const today = lagosDate(new Date());
   const prompts = showAll ? [] : await repaymentPrompts(db, session.staffId, today, addDaysToDateString(today, 14));

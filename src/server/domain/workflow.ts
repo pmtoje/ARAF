@@ -18,7 +18,7 @@ import { promptInsurance } from "./insurance";
 import { disbursementBlockers, missingRequired } from "./closing-checklist";
 import { hasAcquisitionEvidence } from "./retail-ops";
 import { ACQUISITION_EVIDENCE_MESSAGE } from "./documents";
-import { requireExceptionAck, requireExceptionConcurrence, settleCreditException } from "./credit-exception";
+import { reopenReviewerAcknowledgements, requireExceptionAck, requireExceptionConcurrence, settleCreditException } from "./credit-exception";
 import { enterTeamLeadReview } from "./photo-review";
 import { activeHold, bookingBlockers } from "./cad";
 import { checkVerification, recordVerification } from "./verification";
@@ -64,6 +64,8 @@ import { enterRetailStage, retailDispatch, retailResubmit, retailRoute, ROUTING_
 import { nextStage, routeFor, type ApprovalStage, type ResolvedRoute } from "@/lib/approval-workflow";
 import { definitionForApp } from "./approval-workflows";
 import { recordRequestLedger } from "./wallet";
+import { adoptTwoLevel } from "./two-level";
+import { enterPreDisbursement } from "./pdo-desk";
 
 export interface ActionResult {
   applicationId: string;
@@ -75,6 +77,7 @@ export interface ActionResult {
 // ------------------------------------------------------------------ helpers
 
 const uuidRe = /^[0-9a-f-]{36}$/i;
+
 
 export async function lockApp(tx: Tx, appId: string): Promise<AppRow> {
   if (!uuidRe.test(appId)) throw notFound("Request not found.");
@@ -161,7 +164,7 @@ export async function idempotent(
 /** Explicit meaning of a decision: business endorsement and credit approval are never conflated. */
 export function decisionKind(stage: string, action: string): string {
   if (action === "REJECT") return "DECLINE";
-  if (["RETURN", "REQUEST_INITIATOR", "SEND_FOR_CORRECTION"].includes(action)) return "CORRECTION";
+  if (["RETURN", "REQUEST_INITIATOR", "SEND_FOR_CORRECTION", "RETURN_TO_UH"].includes(action)) return "CORRECTION";
   if ((BUSINESS_REVIEW_STAGES as readonly string[]).includes(stage)) return "BUSINESS_REVIEW";
   if (["CX_CREDIT_REVIEW", "FIRST_CREDIT_REVIEW", "SECOND_CREDIT_REVIEW", "UNIT_HEAD_REVIEW", "DIVISIONAL_HEAD_REVIEW", "CREDIT_CORRECTION"].includes(stage)) return "CREDIT";
   if (["INITIATOR_CORRECTION", "OFFER_PREPARATION", "VENDOR_CONFIRMATION", "FULFILMENT"].includes(stage)) return "INITIATOR";
@@ -575,6 +578,13 @@ export interface TaskActionInput {
   verification?: VerificationInput | null;
   /** Retail credit approver: the lower amount proposed (PROPOSE_AMOUNT). */
   proposedAmountKobo?: number | null;
+  /**
+   * Two-level disbursement (retail): what the Disbursement Officer did in the bank's systems. ARAF never executes
+   * the transaction; it records the Core Banking references and evidence.
+   */
+  disbursement?: { dealNumber?: string; initiationRef?: string; ledgerAccount?: string; amountKobo?: number; transactionRef?: string; valueDate?: string; remarks?: string } | null;
+  /** Retail initiator: what was changed when resubmitting a returned request. */
+  reworkNote?: string | null;
 }
 
 export async function performTaskAction(ctx: Ctx, input: TaskActionInput): Promise<ActionResult> {
@@ -614,11 +624,16 @@ export async function performTaskAction(ctx: Ctx, input: TaskActionInput): Promi
         if (app.workflow === "RETAIL") {
           await requireExceptionAck(tx, app, task);
           await requireExceptionConcurrence(tx, app, task, input.action);
+          await (await import("./intelligence-review")).requireIntelligenceAnswers(tx, app, input.action);
         }
         // A CAD hold blocks moving the request forward at disbursement (returns and corrections stay available).
         if (["DISBURSEMENT_CHECK", "DISBURSEMENT_BOOKING"].includes(task.stage) && ["OKAY", "DISBURSED", "PROCEED", "APPROVE"].includes(input.action)) {
           const hold = await activeHold(tx, app.id);
           if (hold) throw gate(`On hold: ${hold.reason}. Release the hold first.`);
+        }
+        const reworkNote = (input.reworkNote ?? "").trim();
+        if (reworkNote && app.workflow === "RETAIL" && task.stage === "INITIATOR_CORRECTION" && app.active_correction_id) {
+          await tx.query("UPDATE corrections SET rework_note = $2, rework_note_at = $3 WHERE id = $1 AND resolved_at IS NULL", [app.active_correction_id, reworkNote.slice(0, 4000), ctx.now]);
         }
         const message = await dispatch(tx, ctx, app, task, input, reason);
         await persistApp(tx, app, ctx.now);
@@ -736,7 +751,7 @@ async function dispatch(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow, input: Tas
     case "SECOND_CREDIT_REVIEW":
     case "UNIT_HEAD_REVIEW":
     case "DIVISIONAL_HEAD_REVIEW": {
-      if (a === "RETURN") return creditCorrection(tx, ctx, app, task, reason!);
+      if (a === "RETURN") return returnToInitiator(tx, ctx, app, task, reason!);
       const assessment = await latestAssessment(tx, app.id);
       await recordDecision(tx, ctx, app, task, a, reason, assessment?.id ?? null);
       await completeTask(tx, ctx, task, a);
@@ -793,6 +808,10 @@ async function dispatch(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow, input: Tas
       if (!evidence.length) throw gate("Upload separate evidence of insurance before forwarding the pack.");
       await recordDecision(tx, ctx, app, task, a, reason);
       await completeTask(tx, ctx, task, a);
+      // Retail requests reaching Disbursement Officer 1 from now on follow the two-level disbursement.
+      await adoptTwoLevel(tx, app);
+      // Two-level: the Pre-disbursement Officer confirms the invoice and logs CRMS before Disbursement Officer 1.
+      if (app.disbursement_flow === "TWO_LEVEL") return enterPreDisbursement(tx, ctx, app);
       const chosen = await chooseAssignee(tx, app, "DISBURSEMENT_CHECK", { preferred: app.do1_id });
       app.do1_id = chosen.staffId;
       await moveTo(tx, ctx, app, "DISBURSEMENT_CHECK", chosen);
@@ -910,6 +929,8 @@ export async function createCorrection(tx: Tx, ctx: Ctx, app: AppRow, task: Task
     [app.id, parentId, task.stage, ctx.actor!.staffId, task.assignee_role, toStage, reason, ctx.actor!.staffId, app.current_version_id, assessment?.id ?? null, JSON.stringify(reports), ctx.now, recipientId],
   );
   app.active_correction_id = r.rows[0].id;
+  // A correction restarts the review chain: a reviewer's earlier "do not concur" must not block it after rework.
+  await reopenReviewerAcknowledgements(tx, ctx, app.id);
   await audit(tx, ctx, { action: "CORRECTION_REQUESTED", applicationId: app.id, stage: task.stage, reason, details: { correctionId: r.rows[0].id, toStage } });
   // Every return for correction tells the initiator once, whichever officer it is routed to.
   await notifyInitiatorCorrection(tx, ctx, app, task.stage, r.rows[0].id, reason);
@@ -1080,6 +1101,7 @@ export async function concurAsDivisionalHead(tx: Tx, ctx: Ctx, app: AppRow, task
   if (app.workflow === "RETAIL") {
     await requireExceptionAck(tx, app, task);
     await requireExceptionConcurrence(tx, app, task, "APPROVE");
+    await (await import("./intelligence-review")).requireIntelligenceAnswers(tx, app, "APPROVE");
   }
   const actor = ctx.actor!;
   ctx.actor = { ...actor, activeRole: task.assignee_role };
@@ -1113,7 +1135,15 @@ export async function invalidateCreditApprovals(tx: Tx, ctx: Ctx, app: AppRow, w
 }
 
 async function resubmitByInitiator(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow): Promise<string> {
-  if (app.workflow === "RETAIL") return retailResubmit(tx, ctx, app, task);
+  if (app.workflow === "RETAIL") {
+    // A return made by a person goes back to that person on resubmission, whatever ARAF Intelligence now finds:
+    // it flags its points to them and they decide. Only a return ARAF Intelligence made itself can be returned again.
+    const raisedBy = app.active_correction_id ? (await tx.query<{ requested_by: string | null }>("SELECT requested_by FROM corrections WHERE id = $1", [app.active_correction_id])).rows[0] : null;
+    const byPerson = !!raisedBy?.requested_by;
+    const message = await retailResubmit(tx, ctx, app, task);
+    const intel = await (await import("./intelligence-review")).runAutoReview(tx, ctx, app, "RESUBMITTED", { mayReturn: !byPerson });
+    return intel ? `${message} ${intel.message}` : message;
+  }
   // Follow the initiator's current state/team: a move during the correction must not re-route to the old state.
   await refreshInitiatorScope(tx, app);
   const corr = await activeCorrection(tx, app, "INITIATOR_CORRECTION");
@@ -1151,29 +1181,10 @@ async function resubmitByInitiator(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow)
     await moveTo(tx, ctx, app, "MO_HEAD_REVIEW", chosen, "Resubmitted after correction");
     return "Resubmitted to the Merchant Officer Head.";
   }
-  if (material) {
-    await invalidateCreditApprovals(tx, ctx, app, "Material underwriting fields changed on resubmission");
-    await tx.query("UPDATE credit_assessments SET superseded_at=$2 WHERE application_id=$1 AND superseded_at IS NULL", [app.id, ctx.now]);
-    await resolveAllCorrections(tx, ctx, app, "SUPERSEDED_BY_MATERIAL_CHANGE");
-    // A route with no first credit review: the material change restarts the configured route from the beginning.
-    if (!(await approvalRoute(tx, app, ctx.now)).stages.includes("FIRST_CREDIT_REVIEW")) return `Material change detected: the approval route starts again. ${await advance(tx, ctx, app, null, "Material change")}`;
-    // The reviewer who returned the case keeps it when the route still allows them; a route change can make
-    // them ineligible and the reviewer pool is refreshed below.
-    if ((corr.from_stage === "FIRST_CREDIT_REVIEW" || corr.from_stage === "CREDIT_CORRECTION") && corr.from_assignee_id) app.first_reviewer_id = corr.from_assignee_id;
-    const route = await creditBandForApp(tx, app, Number(app.requested_amount_kobo));
-    const routeChanged = route.route !== prevRoute;
-    if (routeChanged) {
-      await audit(tx, ctx, { action: "ROUTE_RECALCULATED", applicationId: app.id, stage: "FIRST_CREDIT_REVIEW", details: { from: prevRoute, to: route.route } });
-      app.route = route.route;
-      app.second_reviewer_id = null;
-    }
-    // Keep the credit officer who started the analysis for the rework where the new route still allows them;
-    // otherwise fall back to an eligible officer for the new amount.
-    const chosen = await chooseAssignee(tx, app, "FIRST_CREDIT_REVIEW", { preferred: app.first_reviewer_id, requirePreferred: !routeChanged && !!app.first_reviewer_id });
-    app.first_reviewer_id = chosen.staffId;
-    await moveTo(tx, ctx, app, "FIRST_CREDIT_REVIEW", chosen, "Fresh credit review: material change");
-    return `Material change detected: fresh credit review required (Route ${route.route}).`;
-  }
+  // Resubmission (Dec 2026): always straight back to the person who returned it, whatever changed. A major
+  // change is recorded and named on their task; it no longer restarts the credit route.
+  if (material) await audit(tx, ctx, { action: "MATERIAL_CHANGE_ON_RESUBMISSION", applicationId: app.id, stage: corr.from_stage, details: { returnedTo: corr.from_assignee_id } });
+  void prevRoute;
   await resolveCorrection(tx, ctx, corr.id, "RESUBMITTED");
   app.active_correction_id = corr.parent_id;
   // Mark the returning reviewer as the request's first reviewer before choosing, so separation-of-duties
@@ -1181,8 +1192,8 @@ async function resubmitByInitiator(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow)
   if ((corr.from_stage === "FIRST_CREDIT_REVIEW" || corr.from_stage === "CREDIT_CORRECTION") && corr.from_assignee_id) app.first_reviewer_id = corr.from_assignee_id;
   const chosen = await chooseAssignee(tx, app, corr.from_stage, { preferred: corr.from_assignee_id, requirePreferred: true });
   if ((corr.from_stage === "FIRST_CREDIT_REVIEW" || corr.from_stage === "CREDIT_CORRECTION") && chosen.staffId) app.first_reviewer_id = chosen.staffId;
-  await moveTo(tx, ctx, app, corr.from_stage, chosen, "Resubmitted after correction (non-material)");
-  return `Resubmitted to ${STAGE_LABELS[corr.from_stage]}.`;
+  await moveTo(tx, ctx, app, corr.from_stage, chosen, material ? "Resubmitted after correction (underwriting details changed)" : "Resubmitted after correction");
+  return `Resubmitted to ${STAGE_LABELS[corr.from_stage]}${material ? " (underwriting details changed)" : ""}.`;
 }
 
 export function validateBookingDetails(d: Partial<BookingDetailsInput> | null | undefined): BookingDetailsInput {
@@ -1398,6 +1409,13 @@ export async function completeProcess(tx: Tx, ctx: Ctx, app: AppRow, task: TaskR
   await tx.query("UPDATE closure_events SET outbox_id = $2 WHERE id = $1", [ce.rows[0].id, out.id]);
   await audit(tx, ctx, { action: "CLOSURE_PACK_QUEUED", applicationId: app.id, stage: task.stage, details: { mode, documents: docs.length, groups: ["LEGAL", "SHARIAH"], outboxId: out.id } });
   if (app.workflow === "RETAIL") {
+    // Two-level flow: the asset delivery form was verified by the PDO; with no open fulfilment task, it is complete.
+    if (app.disbursement_flow === "TWO_LEVEL" && !(await tx.query("SELECT 1 FROM fulfilment_tasks WHERE application_id = $1 AND status = 'OPEN'", [app.id])).rowCount) {
+      await tx.query("UPDATE facilities SET fulfilment_status = CASE WHEN fulfilment_status = 'NOT_APPLICABLE' THEN fulfilment_status ELSE 'COMPLETED' END WHERE application_id = $1", [app.id]);
+      await tx.query("UPDATE applications SET completed_at = $2 WHERE id = $1", [app.id, ctx.now]);
+      await moveTo(tx, ctx, app, "COMPLETED", null);
+      return "Process completed. Closure pack queued to Legal and Shariah Compliance. The facility stays active until it is fully repaid.";
+    }
     const chosen = await chooseAssignee(tx, app, "FULFILMENT");
     await moveTo(tx, ctx, app, "FULFILMENT", chosen);
     return "Process completed. Closure pack queued to Legal and Shariah Compliance; fulfilment tasks are with the initiator.";

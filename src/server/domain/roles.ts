@@ -13,9 +13,13 @@ export const ROLES = [
   "CREDIT_LEAD_1",
   "CREDIT_LEAD_2",
   "UNIT_HEAD",
+  // WakeelBoost merger (Dec 2026): every WakeelBoost request's Unit Head step. UNIT_HEAD is Unit Head – Retail Sales.
+  "UNIT_HEAD_PAYMENTS_COLLECTIONS",
   "DIVISIONAL_HEAD",
   "DISBURSEMENT_OFFICER_1",
   "DISBURSEMENT_OFFICER_2",
+  // Two-level disbursement (Dec 2026): verifies the post-disbursement documents before final booking.
+  "PRE_DISBURSEMENT_OFFICER",
   "SUPER_ADMIN",
   "REPORTING_ADMIN",
   "LEGAL_REVIEWER",
@@ -33,6 +37,8 @@ export const ROLES = [
   // Staff Salary Advance
   "PRODUCT_MANAGER",
   "STAFF_APPLICANT",
+  // Retail product ownership (AltPower)
+  "ALTPOWER_PRODUCT_MANAGER",
   // Altphones
   "SMILE_ASSOCIATE",
   "BUSINESS_PERFORMANCE_MANAGER",
@@ -81,10 +87,12 @@ export const ROLE_LABELS: Record<Role, string> = {
   CREDIT_OFFICER_3: "Credit Officer 3",
   CREDIT_LEAD_1: "Credit Lead 1",
   CREDIT_LEAD_2: "Credit Lead 2",
-  UNIT_HEAD: "Unit Head (credit approval)",
+  UNIT_HEAD: "Unit Head – Retail Sales",
+  UNIT_HEAD_PAYMENTS_COLLECTIONS: "Unit Head – Payments and Collections",
   DIVISIONAL_HEAD: "Divisional Head",
   DISBURSEMENT_OFFICER_1: "Disbursement Officer 1",
   DISBURSEMENT_OFFICER_2: "Disbursement Officer 2",
+  PRE_DISBURSEMENT_OFFICER: "Pre-disbursement Officer (PDO)",
   SUPER_ADMIN: "Super Admin",
   REPORTING_ADMIN: "Reporting Admin",
   LEGAL_REVIEWER: "Legal (closure recipient)",
@@ -100,6 +108,7 @@ export const ROLE_LABELS: Record<Role, string> = {
   COLLECTIONS_OFFICER: "Collections and servicing officer",
   PRODUCT_MANAGER: "Product Manager (salary advance)",
   STAFF_APPLICANT: "Staff member (salary advance)",
+  ALTPOWER_PRODUCT_MANAGER: "Product Manager (Altpower)",
   SMILE_ASSOCIATE: "Smile Associate (Altphones)",
   BUSINESS_PERFORMANCE_MANAGER: "Business Performance Manager (Altphones)",
   ALTPHONES_PRODUCT_MANAGER: "Altphones Product Manager",
@@ -120,8 +129,11 @@ export const RETAIL_ORG_VIEW_ROLES: readonly Role[] = ["HEAD_OF_RETAIL_SALES", "
 /** Roles that need a team on assignment (routing scope). */
 export const TEAM_SCOPED_ROLES: readonly Role[] = ["RM", "TEAM_LEAD", "DELIGHT_OFFICER"];
 
-/** Positions that may be held by at most one active person at a time. */
-export const SINGLE_HOLDER_ROLES: readonly Role[] = ["CREDIT_LEAD_1", "CREDIT_LEAD_2", "ANM_LEAD_NORTH", "ANM_LEAD_SOUTH", "DIVISIONAL_HEAD"];
+/**
+ * Positions that may be held by at most one active person at a time. Credit Lead roles are deliberately not
+ * here: a Credit Lead desk may have several active holders, and routing chooses one of them for each case.
+ */
+export const SINGLE_HOLDER_ROLES: readonly Role[] = ["ANM_LEAD_NORTH", "ANM_LEAD_SOUTH", "DIVISIONAL_HEAD"];
 
 /** Nigeria's 36 states plus the Federal Capital Territory. */
 export const REGIONS = [

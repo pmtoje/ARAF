@@ -125,6 +125,7 @@ export const ROLE_NAMES: Record<string, string> = {
   ANM_LEAD_SOUTH: "ANM Lead (South)",
   BUSINESS_PERFORMANCE_MANAGER: "Business Performance Manager",
   ALTPHONES_PRODUCT_MANAGER: "Altphones Product Manager",
+  ALTPOWER_PRODUCT_MANAGER: "Product Manager (Altpower)",
 };
 
 /** Routes each product family has, in editor order. */
@@ -218,17 +219,29 @@ export function defaultDefinition(family: Family): WorkflowDefinition {
   return fromV1Retail([card("TEAM_LEAD_REVIEW"), card("HRS_REVIEW"), card("HEAD_OF_UNIT_APPROVAL", { followProductConfig: true })], [card("TEAM_LEAD_REVIEW")], clone(DEFAULT_CREDIT_BANDS));
 }
 
-function fromV1Retail(standard: RouteStage[], cx: RouteStage[], bands: CreditBand[]): WorkflowDefinition {
+function fromV1Retail(standard: RouteStage[], cx: RouteStage[], bands: CreditBand[], unitHeadFirst = false): WorkflowDefinition {
   return {
     schema: 2,
     family: "RETAIL",
     routes: {
       standard: [card("OSS_REVIEW"), card("MO_HEAD_REVIEW"), ...standard, ...TAIL_STANDARD.map((s) => card(s))],
-      cx: [card("MO_HEAD_REVIEW"), ...cx, card("FIRST_CREDIT_REVIEW"), card("UNIT_HEAD_REVIEW"), card("DIVISIONAL_HEAD_REVIEW")],
+      cx: unitHeadFirst
+        ? [card("MO_HEAD_REVIEW"), ...cx, card("UNIT_HEAD_REVIEW"), card("FIRST_CREDIT_REVIEW"), card("DIVISIONAL_HEAD_REVIEW")]
+        : [card("MO_HEAD_REVIEW"), ...cx, card("FIRST_CREDIT_REVIEW"), card("UNIT_HEAD_REVIEW"), card("DIVISIONAL_HEAD_REVIEW")],
       nonDbc: NON_DBC.map((s) => card(s)),
     },
     creditBands: bands,
   };
+}
+
+/**
+ * The first stored version for a product (Dec 2026 bank process flow): on the CX route the Unit Head approves before
+ * the CX reviewer (Team Lead → Unit Head → CX reviewer → Divisional Head). `defaultDefinition` stays the routing in
+ * force before configurable workflows, because requests submitted then are still routed by it.
+ */
+export function initialDefinition(family: Family): WorkflowDefinition {
+  if (family !== "RETAIL") return defaultDefinition(family);
+  return fromV1Retail([card("TEAM_LEAD_REVIEW"), card("HRS_REVIEW"), card("HEAD_OF_UNIT_APPROVAL", { followProductConfig: true })], [card("TEAM_LEAD_REVIEW")], clone(DEFAULT_CREDIT_BANDS), true);
 }
 
 /** Any stored definition (version 1 or 2) as version 2. Version 1 converts to the identical route. */

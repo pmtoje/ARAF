@@ -17,6 +17,7 @@ import {
   bandByRoute,
   bandFor,
   defaultDefinition,
+  initialDefinition,
   definitionWarnings,
   diffDefinitions,
   normalizeDefinition,
@@ -69,7 +70,7 @@ export async function ensureVersionOne(q: Db, productCode: string, now = new Dat
   await q.query(
     `INSERT INTO approval_workflows (product_code, version, definition, reason, published_at)
      VALUES ($1, 1, $2, $3, $4) ON CONFLICT (product_code, version) DO NOTHING`,
-    [productCode, JSON.stringify(defaultDefinition(family)), V1_REASON, now],
+    [productCode, JSON.stringify(initialDefinition(family)), V1_REASON, now],
   );
 }
 
@@ -100,10 +101,38 @@ export async function workflowVersionById(q: Db, id: string): Promise<WorkflowVe
 
 const productCodeOf = (app: Pick<AppRow, "workflow" | "product_code">) => (app.workflow === "RETAIL" ? app.product_code! : "WAKEELBOOST");
 
+export const UH_FIRST_REASON = "Bank process flow (Dec 2026): on the CX route the Unit Head approves before the CX reviewer (Team Lead, Unit Head, CX reviewer, Divisional Head).";
+
+/**
+ * Bank process flow (Dec 2026): once per product, publish a version whose CX route has the Unit Head before the CX
+ * reviewer. Runs under the publication lock. A Super Admin who later changes the order is not overridden: this
+ * happens only while no such system version exists for the product.
+ */
+export async function adoptUnitHeadFirst(tx: Tx, code: string, now: Date): Promise<void> {
+  if (familyOf(code) !== "RETAIL") return;
+  const done = await tx.query("SELECT 1 FROM approval_workflows WHERE product_code = $1 AND published_role = 'SYSTEM' AND reason = $2", [code, UH_FIRST_REASON]);
+  if (done.rowCount) return;
+  const cur = norm((await tx.query<WorkflowVersion>("SELECT * FROM approval_workflows WHERE product_code = $1 ORDER BY version DESC LIMIT 1", [code])).rows[0]);
+  const cx = cur.definition.routes.cx;
+  const iFirst = cx?.findIndex((x) => x.stage === "FIRST_CREDIT_REVIEW") ?? -1;
+  const iUh = cx?.findIndex((x) => x.stage === "UNIT_HEAD_REVIEW") ?? -1;
+  if (!cx || iFirst < 0 || iUh < 0 || iUh < iFirst) return;
+  const uh = cx[iUh];
+  const moved = cx.filter((_, i) => i !== iUh);
+  moved.splice(moved.findIndex((x) => x.stage === "FIRST_CREDIT_REVIEW"), 0, uh);
+  const def = { ...cur.definition, routes: { ...cur.definition.routes, cx: moved } };
+  await tx.query(
+    `INSERT INTO approval_workflows (product_code, version, definition, previous_id, previous_definition, changes, reason, published_by, published_role, published_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,NULL,'SYSTEM',$8)`,
+    [code, cur.version + 1, JSON.stringify(def), cur.id, JSON.stringify(cur.definition), JSON.stringify(diffDefinitions(cur.definition, def)), UH_FIRST_REASON, now],
+  );
+}
+
 /** The active version for a product, for pinning at submission (serialised with publication). */
 export async function pinActive(tx: Tx, code: string, now: Date): Promise<WorkflowVersion> {
   await ensureVersionOne(tx, code, now);
   await tx.query("SELECT pg_advisory_xact_lock(hashtext('approval_workflow:' || $1))", [code]);
+  await adoptUnitHeadFirst(tx, code, now);
   return norm((await tx.query<WorkflowVersion>("SELECT * FROM approval_workflows WHERE product_code = $1 ORDER BY version DESC LIMIT 1", [code])).rows[0]);
 }
 

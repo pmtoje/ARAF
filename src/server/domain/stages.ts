@@ -16,6 +16,8 @@ export const STAGES = [
   "DISBURSEMENT_CHECK",
   "DISBURSEMENT_CORRECTION",
   "DISBURSEMENT_BOOKING",
+  "DISBURSEMENT_CONFIRMATION",
+  "DISBURSEMENT_CLOSURE",
   "COMPLETION",
   "VENDOR_CONFIRMATION",
   "CLOSED",
@@ -32,6 +34,14 @@ export const STAGES = [
   "EXPIRED",
   // A credit approver proposed a lower amount; the RM confirms with the customer (Dec 2026).
   "AMOUNT_CONFIRMATION",
+  // Two-level disbursement (Dec 2026, retail): Level 1 approval, then Level 2 documentation and final booking.
+  "INITIAL_DISBURSEMENT_APPROVAL",
+  "POST_DISBURSEMENT_DOCS",
+  // Pre-disbursement Officer desk: invoice confirmation and CRMS before Disbursement Officer 1.
+  "PRE_DISBURSEMENT_REVIEW",
+  "PDO_REVIEW",
+  "FINAL_BOOKING_INITIATION",
+  "FINAL_BOOKING_APPROVAL",
 ] as const;
 export type Stage = (typeof STAGES)[number];
 
@@ -49,9 +59,11 @@ export const STAGE_LABELS: Record<Stage, string> = {
   OFFER_PREPARATION: "Offer pack preparation",
   CO3_PACK_REVIEW: "Credit Officer 3 pack review",
   DISBURSEMENT_CHECK: "Disbursement check (DO1)",
-  DISBURSEMENT_CORRECTION: "Disbursement correction (CO3)",
+  DISBURSEMENT_CORRECTION: "Disbursement correction (credit / disbursement reviewer)",
   DISBURSEMENT_BOOKING: "Disbursement booking (DO2)",
-  COMPLETION: "Complete process (CO3)",
+  DISBURSEMENT_CONFIRMATION: "Disbursement confirmation (DO1)",
+  DISBURSEMENT_CLOSURE: "Disbursement closure (DO2)",
+  COMPLETION: "Complete process (post-disbursement confirmation)",
   VENDOR_CONFIRMATION: "RM disbursement confirmation (vendor payment)",
   CLOSED: "Closed",
   REJECTED: "Rejected",
@@ -65,6 +77,12 @@ export const STAGE_LABELS: Record<Stage, string> = {
   WITHDRAWN: "Withdrawn",
   EXPIRED: "Expired",
   AMOUNT_CONFIRMATION: "Amount confirmation by RM",
+  INITIAL_DISBURSEMENT_APPROVAL: "Initial disbursement approval (DO2)",
+  POST_DISBURSEMENT_DOCS: "Post-disbursement documents (RM)",
+  PDO_REVIEW: "Pre-disbursement Officer review",
+  PRE_DISBURSEMENT_REVIEW: "Pre-disbursement checks (PDO)",
+  FINAL_BOOKING_INITIATION: "Final booking initiation (DO1)",
+  FINAL_BOOKING_APPROVAL: "Final booking approval (DO2)",
 };
 
 export const REQUIRED_ACTION: Record<Stage, string> = {
@@ -83,7 +101,9 @@ export const REQUIRED_ACTION: Record<Stage, string> = {
   DISBURSEMENT_CHECK: "Check documents, confirm Logged CRMS and select Okay",
   DISBURSEMENT_CORRECTION: "Resolve disbursement correction and resubmit to DO1",
   DISBURSEMENT_BOOKING: "Record disbursement and click Disbursed",
-  COMPLETION: "Complete Process",
+  DISBURSEMENT_CONFIRMATION: "Confirm the post-disbursement documents and continue",
+  DISBURSEMENT_CLOSURE: "Close the disbursement and complete the process",
+  COMPLETION: "Confirm the post-disbursement documents and queue the closure pack",
   VENDOR_CONFIRMATION: "Upload evidence of delivery or acquisition and confirm vendor payment",
   CLOSED: "—",
   REJECTED: "—",
@@ -97,6 +117,12 @@ export const REQUIRED_ACTION: Record<Stage, string> = {
   WITHDRAWN: "—",
   EXPIRED: "—",
   AMOUNT_CONFIRMATION: "A lower amount was proposed: accept it with the customer or decline it",
+  INITIAL_DISBURSEMENT_APPROVAL: "Verify the initiated disbursement, record the transaction confirmation and approve, or return",
+  POST_DISBURSEMENT_DOCS: "Upload the asset delivery form and transaction receipt, then submit",
+  PDO_REVIEW: "Upload the asset delivery form and transaction receipt the RM provides, verify them and send for final booking",
+  PRE_DISBURSEMENT_REVIEW: "Confirm the invoice with the vendor, log the facility on CRMS, then send to Disbursement Officer 1",
+  FINAL_BOOKING_INITIATION: "Initiate the final booking and record the booking instructions",
+  FINAL_BOOKING_APPROVAL: "Verify the final booking, record the evidence and approve, or return",
 };
 
 export const TERMINAL_STAGES: readonly Stage[] = ["CLOSED", "REJECTED", "COMPLETED", "WITHDRAWN", "EXPIRED"];
@@ -134,7 +160,14 @@ export type TaskAction =
   | "COMPLETE_FULFILMENT"
   | "PROPOSE_AMOUNT"
   | "ACCEPT_AMOUNT"
-  | "DECLINE_AMOUNT";
+  | "DECLINE_AMOUNT"
+  | "RETURN_TO_UH"
+  | "APPROVE_DISBURSEMENT"
+  | "SUBMIT_POST_DISBURSEMENT"
+  | "VERIFY_DOCUMENTS"
+  | "INITIATE_BOOKING"
+  | "APPROVE_BOOKING"
+  | "CLEAR_PACK";
 
 export const ACTION_LABELS: Record<TaskAction, string> = {
   ENDORSE: "Endorse",
@@ -158,10 +191,17 @@ export const ACTION_LABELS: Record<TaskAction, string> = {
   PROPOSE_AMOUNT: "Propose a lower amount",
   ACCEPT_AMOUNT: "Accept the proposed amount",
   DECLINE_AMOUNT: "Decline the proposed amount",
+  RETURN_TO_UH: "Return to the Unit Head",
+  APPROVE_DISBURSEMENT: "Approve initial disbursement",
+  SUBMIT_POST_DISBURSEMENT: "Submit post-disbursement documents",
+  VERIFY_DOCUMENTS: "Verified: send for final booking",
+  INITIATE_BOOKING: "Initiate final booking",
+  APPROVE_BOOKING: "Approve final booking",
+  CLEAR_PACK: "Send to Disbursement Officer 1",
 };
 
 /** Actions requiring a reason. */
-export const REASON_REQUIRED: readonly TaskAction[] = ["REJECT", "RETURN", "REQUEST_INITIATOR", "SEND_FOR_CORRECTION", "PROPOSE_AMOUNT", "DECLINE_AMOUNT"];
+export const REASON_REQUIRED: readonly TaskAction[] = ["REJECT", "RETURN", "REQUEST_INITIATOR", "SEND_FOR_CORRECTION", "PROPOSE_AMOUNT", "DECLINE_AMOUNT", "RETURN_TO_UH"];
 /** Credit approval stages at which the holder may propose a lower amount (retail). */
 export const AMOUNT_PROPOSAL_STAGES: readonly Stage[] = ["SECOND_CREDIT_REVIEW", "UNIT_HEAD_REVIEW", "DIVISIONAL_HEAD_REVIEW"];
 /** Business review decisions also require supporting comments. */
@@ -182,8 +222,26 @@ export function allowedActions(stage: Stage, route: number | null, workflow: str
         return ["ENDORSE", "RETURN", "REJECT"];
       case "HEAD_OF_UNIT_APPROVAL":
         return ["APPROVE", "RETURN", "REJECT"];
+      case "FIRST_CREDIT_REVIEW":
+        // RETURN_TO_UH only where the Unit Head approved before the CX reviewer (checked by the handler).
+        return ["APPROVE", "REJECT", "RETURN", "RETURN_TO_UH"];
       case "DISBURSEMENT_BOOKING":
         return ["BOOK_FACILITY", "REJECT"];
+      case "INITIAL_DISBURSEMENT_APPROVAL":
+        return ["APPROVE_DISBURSEMENT", "RETURN"];
+      case "POST_DISBURSEMENT_DOCS":
+        return ["SUBMIT_POST_DISBURSEMENT"];
+      case "PDO_REVIEW":
+        return ["VERIFY_DOCUMENTS"];
+      case "PRE_DISBURSEMENT_REVIEW":
+        return ["CLEAR_PACK", "RETURN"];
+      case "FINAL_BOOKING_INITIATION":
+        return ["INITIATE_BOOKING", "RETURN"];
+      case "FINAL_BOOKING_APPROVAL":
+        return ["APPROVE_BOOKING", "RETURN"];
+      case "DISBURSEMENT_CONFIRMATION":
+      case "DISBURSEMENT_CLOSURE":
+        return ["APPROVE"];
       case "DISBURSEMENT_CHECK":
         return ["OKAY", "SEND_FOR_CORRECTION", "RETURN", "REJECT"];
       case "PAYMENT_RECONCILIATION":

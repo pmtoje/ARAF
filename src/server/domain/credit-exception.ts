@@ -196,6 +196,33 @@ export async function acknowledgeCreditException(ctx: Ctx, appId: string, ack: E
   });
 }
 
+/**
+ * A return for correction starts a fresh review cycle. Reviewers' earlier acknowledgements — in particular a
+ * "do not concur" recommendation — must not lock the case forever once the RM has reworked and resubmitted it.
+ * Clear them on the open exception so each reviewer decides again; the RM's reason and the original SeedFi result
+ * are kept and the history stays in the audit trail. No-op when there is no open exception or nothing was recorded.
+ */
+export async function reopenReviewerAcknowledgements(tx: Tx, ctx: Ctx, appId: string) {
+  const r = await tx.query<{ id: string }>(
+    `UPDATE credit_exceptions
+        SET tl_ack_by = NULL, tl_ack_at = NULL, tl_recommendation = NULL, tl_remarks = NULL,
+            uh_ack_by = NULL, uh_ack_at = NULL, uh_recommendation = NULL, uh_remarks = NULL,
+            dh_ack_by = NULL, dh_ack_at = NULL, dh_recommendation = NULL, dh_remarks = NULL
+      WHERE application_id = $1 AND status = 'PENDING_REVIEW'
+        AND (tl_ack_at IS NOT NULL OR uh_ack_at IS NOT NULL OR dh_ack_at IS NOT NULL)
+      RETURNING id`,
+    [appId],
+  );
+  if (r.rowCount) {
+    await audit(tx, ctx, {
+      action: "CREDIT_EXCEPTION_ACKNOWLEDGEMENT_CLEARED",
+      applicationId: appId,
+      details: { exceptionId: r.rows[0].id, reason: "Returned for correction: the reviewers decide again after resubmission." },
+    });
+  }
+  return r.rowCount;
+}
+
 /** Keeps the exception's outcome in step with the request (final approval, decline, withdrawal). */
 export async function settleCreditException(tx: Tx, appId: string, stage: string, now: Date) {
   const status = stage === "OFFER_PREPARATION" ? "APPROVED" : stage === "REJECTED" ? "DECLINED" : stage === "WITHDRAWN" || stage === "EXPIRED" ? "WITHDRAWN" : null;

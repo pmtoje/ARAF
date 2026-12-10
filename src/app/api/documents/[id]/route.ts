@@ -4,6 +4,7 @@ import { baseCtx } from "../../../_lib/auth";
 import { lookupSession, SESSION_COOKIE } from "@/server/auth/session";
 import { readDocumentForActor, verifyDocumentLink } from "@/server/domain/documents";
 import { DomainError } from "@/server/errors";
+import { contentDisposition } from "@/lib/download";
 
 /**
  * Authorised document preview/download. Requires BOTH a live session and an unexpired signed
@@ -24,7 +25,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     const disposition = mode === "download" ? "attachment" : "inline";
     const headers: Record<string, string> = {
       "Content-Type": doc.mime_type === "text/html" ? "text/html; charset=utf-8" : doc.mime_type,
-      "Content-Disposition": `${disposition}; filename="${doc.filename.replace(/"/g, "")}"`,
+      "Content-Disposition": contentDisposition(doc.filename, disposition),
       "Cache-Control": "private, no-store",
       "X-Content-Type-Options": "nosniff",
       "X-Frame-Options": "SAMEORIGIN",

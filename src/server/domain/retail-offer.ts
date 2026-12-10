@@ -8,7 +8,6 @@ import type { Ctx } from "../context";
 import { audit } from "../audit";
 import { forbidden, gate } from "../errors";
 import { formatKobo } from "../money";
-import { formatDateOnly, lagosDate } from "../time";
 import { holdsRole } from "./access";
 import { storeGeneratedDocument } from "./documents";
 import { escapeHtml } from "./offer";
@@ -17,7 +16,9 @@ import { configGaps, effectiveConfig, gapsBlocking, STRUCTURE_LABELS, type Struc
 import { computeAffordability, type AffordabilityInput, type AffordabilityOutput, type AssessmentRules } from "./affordability";
 import { retailDataSchema } from "./retail-data";
 import type { BeneficiarySnapshot } from "./vendors";
-import { PLATFORM_NAME } from "../brand";
+import { decryptField } from "../crypto";
+import { nairaInWords } from "../words";
+import { fillTemplate, letterDate, SIGN_CUSTOMER, SIGN_DATE } from "./offer-letter";
 
 export const RETAIL_PLACEHOLDERS = [
   "product", "ref", "offer_date", "customer_name", "customer_address", "structure", "principal", "rate", "tenor", "total_payable",
@@ -59,35 +60,16 @@ export async function renderRetailOffer(tx: Tx, ctx: Ctx, app: Record<string, an
   const out = approved.outputs as AffordabilityOutput;
   const recomputed = computeAffordability(approved.rules as AssessmentRules, approved.inputs as AffordabilityInput);
   if (recomputed.totalPayableKobo !== out.totalPayableKobo) throw gate("The assessment snapshot could not be reproduced; generation stopped.");
-  const version = (await tx.query("SELECT data FROM application_versions WHERE id = $1", [app.current_version_id])).rows[0];
+  const version = (await tx.query("SELECT data, bvn_enc, tin_enc FROM application_versions WHERE id = $1", [app.current_version_id])).rows[0];
   const data = retailDataSchema.parse(version.data);
   const ben = (version.data.beneficiarySnapshot ?? null) as BeneficiarySnapshot | null;
   const inputs = approved.inputs as AffordabilityInput;
-  const values: Record<string, string> = {
-    product: app.product_label,
-    ref: app.ref,
-    offer_date: formatDateOnly(lagosDate(ctx.now)),
-    customer_name: app.customer_name ?? "",
-    customer_address: data.businessAddress,
-    structure: STRUCTURE_LABELS[app.financing_structure as StructureCode] ?? app.financing_structure,
-    principal: formatKobo(Number(inputs.principalKobo)),
-    rate: out.rateLabel ?? "",
-    tenor: String(inputs.tenorMonths),
-    total_payable: formatKobo(out.totalPayableKobo),
-    monthly_repayment: out.proposedMonthlyDisplay ?? "",
-    insurance_responsibility: out.insurance ?? "",
-    vendor_name: ben?.vendorName ?? "",
-    beneficiary_bank: ben?.institutionName ?? "",
-    beneficiary_account: ben?.accountNumber ?? "",
-    beneficiary_account_name: ben?.accountName ?? "",
-    schedule: out.schedule.length ? `${out.schedule.length} monthly instalments of ${formatKobo(out.schedule[0].amountKobo)}${out.schedule.at(-1)!.amountKobo !== out.schedule[0].amountKobo ? ` (final ${formatKobo(out.schedule.at(-1)!.amountKobo)})` : ""}` : "",
-    assessment_id: approved.id,
-    config_version: String((approved.rules as AssessmentRules).configVersion),
-  };
-  const html = String(tpl.body_html).replace(/\{\{([a-z_]+)\}\}/g, (m: string, k: string) => (k in values ? escapeHtml(values[k]) : m));
+  const values = await letterValues(tx, app, { data, ben, inputs, out, approvedId: approved.id, configVersion: (approved.rules as AssessmentRules).configVersion, bvnEnc: version.bvn_enc, tinEnc: version.tin_enc, now: ctx.now });
+  const html = fillTemplate(String(tpl.body_html), values);
+  // The template is the whole letter: nothing is added around it except the page's own document wrapper.
   const doc = `<!doctype html><html><head><meta charset="utf-8"><title>Offer ${escapeHtml(app.ref)}</title>
-<style>body{font-family:Georgia,serif;max-width:800px;margin:24px auto;padding:0 16px;color:#111;line-height:1.5}table{border-collapse:collapse}th,td{text-align:left;padding:4px 12px 4px 0;vertical-align:top}</style></head>
-<body><p style="font:600 12px sans-serif;color:#555">${escapeHtml(PLATFORM_NAME)}</p>${html}</body></html>`;
+${html.includes("<style") ? "" : "<style>body{font-family:Georgia,serif;max-width:800px;margin:24px auto;padding:0 16px;color:#111;line-height:1.5}table{border-collapse:collapse}th,td{text-align:left;padding:4px 12px 4px 0;vertical-align:top}</style>"}</head>
+<body>${html}</body></html>`;
   const main = await storeGeneratedDocument(tx, ctx, {
     appId: app.id,
     category: "GENERATED_OFFER",
@@ -102,5 +84,100 @@ export async function renderRetailOffer(tx: Tx, ctx: Ctx, app: Record<string, an
   });
   await tx.query("UPDATE applications SET offer_template_id = $2, updated_at = $3 WHERE id = $1", [app.id, tpl.id, ctx.now]);
   await audit(tx, ctx, { action: "OFFER_GENERATED", actorRole: role, applicationId: app.id, stage: app.stage, documentId: main.id, documentVersion: main.version, details: { templateId: tpl.id, templateVersion: tpl.version, product: app.product_code, structure: app.financing_structure, retailAssessmentId: approved.id, insurance: out.insurance } });
-  return { documentId: main.id, pdfDocumentId: null, templateVersion: tpl.version as number, format: "HTML" };
+  return { documentId: main.id, documentVersion: main.version, pdfDocumentId: null, templateId: tpl.id as string, templateVersion: tpl.version as number, templateBody: String(tpl.body_html), filled: html, format: "HTML" };
+}
+
+const naira = (k: number) => formatKobo(k);
+const plain = (k: number) => (k / 100).toLocaleString("en-NG", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const pct = (x: number, dp: number) => `${dp === 2 ? x.toFixed(2) : String(Math.round(x * 100) / 100)}%`;
+
+/**
+ * Every field a retail offer template can use, from the facility record as it stood at final approval and the approved
+ * assessment (never the requested amount or draft data). Values that do not exist on the record are left empty so the
+ * pre-send checks hold the letter instead of guessing.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function letterValues(tx: Tx, app: Record<string, any>, p: { data: ReturnType<typeof retailDataSchema.parse>; ben: BeneficiarySnapshot | null; inputs: AffordabilityInput; out: AffordabilityOutput; approvedId: string; configVersion: number | string; bvnEnc: string | null; tinEnc: string | null; now: Date }): Promise<Record<string, string>> {
+  const { data, ben, inputs, out } = p;
+  const financed = Number(out.netFinancedKobo ?? inputs.principalKobo ?? 0);
+  const total = Number(out.totalPayableKobo ?? 0);
+  const markup = total && financed ? total - financed : 0;
+  const tenor = Number(inputs.tenorMonths ?? 0);
+  const charges = (inputs.charges ?? []) as { label: string; amountKobo: number }[];
+  const sumOf = (re: RegExp) => charges.filter((c) => re.test(c.label)).reduce((s, c) => s + Number(c.amountKobo), 0);
+  const takaful = sumOf(/takaful|insurance/i);
+  const stamp = sumOf(/stamp/i);
+  const fees = charges.reduce((s, c) => s + Number(c.amountKobo), 0);
+  const name = app.applicant_type === "ENTERPRISE" && data.customerName && data.businessName ? `${data.customerName} trading under the name and style ${data.businessName}` : (app.customer_name ?? "");
+  // The bank's signatories: the request's Team Lead and Unit Head – Retail Sales (names printed; they sign by hand).
+  const people = (
+    await tx.query<{ tl: string | null; uh: string | null }>(
+      `SELECT (SELECT full_name FROM staff WHERE id = $2) AS tl,
+              (SELECT s.full_name FROM decisions d JOIN staff s ON s.id = d.actor_id WHERE d.application_id = $1 AND d.stage = 'UNIT_HEAD_REVIEW' AND d.action = 'APPROVE' AND d.invalidated_at IS NULL ORDER BY d.created_at DESC LIMIT 1) AS uh`,
+      [app.id, app.team_lead_id ?? null],
+    )
+  ).rows[0];
+  const apr = financed && tenor ? (2 * 12 * (markup + fees)) / (financed * (tenor + 1)) * 100 : null;
+  return {
+    product: app.product_label,
+    ref: app.ref,
+    offer_date: letterDate(p.now),
+    customer_name: name,
+    customer_address: data.businessAddress,
+    structure: STRUCTURE_LABELS[app.financing_structure as StructureCode] ?? app.financing_structure,
+    principal: formatKobo(Number(inputs.principalKobo)),
+    rate: out.rateLabel ?? "",
+    tenor: String(inputs.tenorMonths),
+    total_payable: formatKobo(total),
+    monthly_repayment: out.proposedMonthlyDisplay ?? "",
+    insurance_responsibility: out.insurance ?? "",
+    vendor_name: ben?.vendorName ?? "",
+    beneficiary_bank: ben?.institutionName ?? "",
+    beneficiary_account: ben?.accountNumber ?? "",
+    beneficiary_account_name: ben?.accountName ?? "",
+    schedule: out.schedule.length ? `${out.schedule.length} monthly instalments of ${formatKobo(out.schedule[0].amountKobo)}${out.schedule.at(-1)!.amountKobo !== out.schedule[0].amountKobo ? ` (final ${formatKobo(out.schedule.at(-1)!.amountKobo)})` : ""}` : "",
+    assessment_id: p.approvedId,
+    config_version: String(p.configVersion),
+    // The bank's letter (Dec 2026).
+    bvn: p.bvnEnc ? decryptField(p.bvnEnc) : "",
+    tin: p.tinEnc ? decryptField(p.tinEnc) : "",
+    cost_price: financed ? naira(financed) : "",
+    cost_price_words: financed ? nairaInWords(financed) : "",
+    cost_price_plain: financed ? plain(financed) : "",
+    markup_rate: financed ? pct((markup / financed) * 100, 0) : "",
+    markup_rate_2dp: financed ? pct((markup / financed) * 100, 2) : "",
+    selling_price: total ? naira(total) : "",
+    selling_price_words: total ? nairaInWords(total) : "",
+    total_markup: total ? naira(markup) : "",
+    total_markup_plain: total ? plain(markup) : "",
+    apr: apr === null ? "" : pct(apr, 2),
+    tenor_months: tenor ? String(tenor) : "",
+    payments_per_year: "12",
+    total_payments: tenor ? String(tenor) : "",
+    purpose: data.purpose ?? "",
+    instalment_amount: out.schedule.length ? naira(out.schedule[0].amountKobo) : "",
+    takaful_rate: financed ? pct((takaful / financed) * 100, 0) : "",
+    stamp_duty_rate: financed ? pct((stamp / financed) * 100, 0) : "",
+    takaful_amount: naira(takaful),
+    stamp_duty_amount: naira(stamp),
+    total_fees: naira(fees),
+    // Every letter selects Noor Takaful (bank instruction, 9 Dec 2026).
+    takaful_choice_noor: "Noor Takaful",
+    takaful_choice_salam: "",
+    takaful_choice_jaiz: "",
+    takaful_choice_hilal: "",
+    takaful_choice_crown: "",
+    bank_signatory_1_name: people?.tl ?? "",
+    bank_signatory_1_title: "Team Lead",
+    bank_signatory_2_name: people?.uh ?? "",
+    bank_signatory_2_title: "Unit Head",
+    bank_signature_1: "",
+    bank_signature_2: "",
+    witness_name: "",
+    witness_occupation: "",
+    witness_address: "",
+    witness_signature: "",
+    customer_signature: SIGN_CUSTOMER,
+    signature_date: SIGN_DATE,
+  };
 }

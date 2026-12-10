@@ -252,6 +252,8 @@ export const config = {
       apiKey: str("RESEND_API_KEY", ""),
       baseUrl: str("RESEND_BASE_URL", "https://api.resend.com").replace(/\/$/, ""),
       replyTo: process.env.RESEND_REPLY_TO || undefined,
+      /** Signing secret of the Resend webhook ("whsec_…"); delivery confirmations are ignored without it. */
+      webhookSecret: process.env.RESEND_WEBHOOK_SECRET || "",
     };
   },
   get closureMaxAttachmentBytes() {

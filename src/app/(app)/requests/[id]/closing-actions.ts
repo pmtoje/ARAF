@@ -70,3 +70,17 @@ export async function setClosingConfirmationAction(_p: ActionState, fd: FormData
     return toActionError(e);
   }
 }
+
+/** Resend the same issued offer letter to the customer (RM or Super Admin). */
+export async function resendOfferAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  const { ctx } = await requireUser();
+  const appId = s(fd, "applicationId");
+  try {
+    const { resendOffer } = await import("@/server/domain/offer-issuance");
+    await resendOffer(ctx, appId);
+    revalidatePath(`/requests/${appId}`);
+    return { ok: true, message: "The same offer letter was sent to the customer again with a new link.", nonce: Date.now() };
+  } catch (e) {
+    return toActionError(e);
+  }
+}

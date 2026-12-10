@@ -167,7 +167,7 @@ export async function completeUpload(ctx: Ctx, id: string): Promise<Record<strin
         filename: s.filename,
         data,
         replacesDocumentId: f.replacesDocumentId || null,
-        meta: { photoCategory: f.photoCategory ?? "", coverageFrom: f.coverageFrom ?? "", coverageTo: f.coverageTo ?? "" },
+        meta: { photoCategory: f.photoCategory ?? "", coverageFrom: f.coverageFrom ?? "", coverageTo: f.coverageTo ?? "", description: f.description ?? "" },
       });
       result = { documentId: r.id, version: r.version, scanStatus: r.scanStatus };
     } else {

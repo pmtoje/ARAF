@@ -4,7 +4,7 @@ import { readCustomerPackDocument } from "@/server/domain/customer-pack";
 import { DomainError } from "@/server/errors";
 
 /** Customer link: download one of the pack's documents (the link is the only credential; access is audited). */
-export async function GET(_req: NextRequest, { params }: { params: Promise<{ token: string; docId: string }> }) {
+export async function GET(req: NextRequest, { params }: { params: Promise<{ token: string; docId: string }> }) {
   const { token, docId } = await params;
   try {
     const { doc, data } = await readCustomerPackDocument(await baseCtx(), token, docId);
@@ -12,7 +12,8 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ tok
       status: 200,
       headers: {
         "Content-Type": doc.mime_type === "text/html" ? "text/html; charset=utf-8" : doc.mime_type,
-        "Content-Disposition": `attachment; filename="${doc.filename.replace(/"/g, "")}"`,
+        // ?view=1: shown in the signing page's frame (sandboxed; the letter cannot run anything).
+        "Content-Disposition": `${req.nextUrl.searchParams.get("view") === "1" ? "inline" : "attachment"}; filename="${doc.filename.replace(/"/g, "")}"`,
         "Cache-Control": "private, no-store",
         "X-Content-Type-Options": "nosniff",
         "Referrer-Policy": "no-referrer",

@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
-import { Menu, X } from "lucide-react";
+import { ChevronDown, Menu, X } from "lucide-react";
 
 export function NavLink({ href, children, count, exact = false, icon, alert = false }: { href: string; children: React.ReactNode; count?: number; exact?: boolean; icon?: React.ReactNode; alert?: boolean }) {
   const path = usePathname();
@@ -17,6 +17,32 @@ export function NavLink({ href, children, count, exact = false, icon, alert = fa
         </span>
       )}
     </Link>
+  );
+}
+
+/**
+ * A collapsible module group in the sidebar. The title toggles its links; the group opens automatically
+ * while the person is inside one of its pages. Children are ordinary NavLinks.
+ */
+export function NavGroup({ title, base, children, defaultOpen = false }: { title: string; base: string | string[]; children: React.ReactNode; defaultOpen?: boolean }) {
+  const path = usePathname();
+  const prefixes = Array.isArray(base) ? base : [base];
+  const active = prefixes.some((p) => path === p || path.startsWith(p + "/"));
+  const id = `nav-group-${title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+  const [open, setOpen] = useState(active || defaultOpen);
+  useEffect(() => {
+    if (active) setOpen(true);
+  }, [active]);
+  return (
+    <div className={`nav-section nav-group ${open ? "is-open" : "is-closed"}`}>
+      <button type="button" className="nav-title nav-group-title" aria-expanded={open} aria-controls={id} onClick={() => setOpen((o) => !o)}>
+        <span>{title}</span>
+        <ChevronDown className="icon nav-chevron" aria-hidden="true" />
+      </button>
+      <div id={id} className="nav-group-links" hidden={!open}>
+        {children}
+      </div>
+    </div>
   );
 }
 

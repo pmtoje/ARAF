@@ -24,11 +24,11 @@ export interface ReturnPrompt {
 export async function pendingReturnPrompts(q: Db, staffId: string): Promise<ReturnPrompt[]> {
   const rows = (
     await q.query<{ id: string; application_id: string; ref: string; customer_name: string | null; from_stage: string; approval_policy: string | null; full_name: string; reason: string; created_at: Date }>(
-      `SELECT c.id, c.application_id, a.ref, a.customer_name, c.from_stage, a.approval_policy, s.full_name, c.reason, c.created_at
+      `SELECT c.id, c.application_id, a.ref, a.customer_name, c.from_stage, a.approval_policy, coalesce(s.full_name, 'ARAF Intelligence') AS full_name, c.reason, c.created_at
          FROM corrections c
          JOIN applications a ON a.id = c.application_id
          JOIN tasks t ON t.application_id = a.id AND t.status = 'OPEN' AND t.stage = 'INITIATOR_CORRECTION'
-         JOIN staff s ON s.id = c.requested_by
+         LEFT JOIN staff s ON s.id = c.requested_by
         WHERE c.to_stage = 'INITIATOR_CORRECTION' AND c.resolved_at IS NULL AND c.prompt_seen_at IS NULL
           AND t.assignee_id = $1
         ORDER BY c.created_at DESC

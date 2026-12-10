@@ -19,24 +19,44 @@ export interface ChecklistItem {
 /** Confirmations the initiator ticks in the closing pack (no document); recorded with name and time. */
 export const CONFIRMATION_CODES = ["RM_MONITORING_PLEDGE", "ALTMALL_LINE_OF_BUSINESS", "REPAYMENT_UNDERTAKING", "INSURANCE_TRANSACTIONS"] as const;
 export const CONFIRMATION_TEXT: Record<string, string> = {
-  RM_MONITORING_PLEDGE: "I pledge to monitor this facility's performance after disbursement.",
-  ALTMALL_LINE_OF_BUSINESS: "I confirm the customer's line of business is supported on Altmall.",
+  RM_MONITORING_PLEDGE: "I pledge to monitor this facility's performance and recovery throughout the tenor.",
+  ALTMALL_LINE_OF_BUSINESS: "I confirm the customer's line of business.",
   REPAYMENT_UNDERTAKING: "I confirm the customer has undertaken to repay on time as agreed.",
   INSURANCE_TRANSACTIONS: "I confirm the Takaful insurance debit and both transfers have been completed.",
 };
 export const isConfirmation = (code: string) => (CONFIRMATION_CODES as readonly string[]).includes(code);
-export const CHECKLIST_CANDIDATES = ["GENERATED_OFFER", "SIGNED_OFFER", "KYC", "PRE_DISBURSEMENT", "GSI_FORM", "REMITA_MANDATE", "UNDATED_CHEQUES", "KAFALA_BOND", "DOMICILIATION_UNDERTAKING", "INSURANCE_SIGNED", ...CONFIRMATION_CODES];
+export const CHECKLIST_CANDIDATES = [
+  "GENERATED_OFFER", "SIGNED_OFFER", "KYC", "PRE_DISBURSEMENT", "GSI_FORM", "REMITA_MANDATE", "REMITA_ACTIVATION_EVIDENCE", "UNDATED_CHEQUES", "KAFALA_BOND",
+  "DOMICILIATION_AGREEMENT", "DOMICILIATION_UNDERTAKING", "PROFORMA_INVOICE", "GUARANTOR_FORM", "PROMOTER_VALID_ID", "ALTMALL_ONBOARDING_EVIDENCE",
+  "TRUST_RECEIPT", "SET_OFF_AUTHORITY", "RBE_CONCURRENCE", "LIEN_ON_FINANCED_GOODS", "CUSTOMER_REQUEST_LETTER", "CAC_CERTIFICATE", "CALL_MEMO",
+  "BOOKING_MEMO", "CRMS_SCHEDULE",
+  "CREDIT_REPORT", "INVOICE_CONFIRMATION_RESPONSE", "INSURANCE_SIGNED", ...CONFIRMATION_CODES,
+];
 const R = (...codes: string[]) => codes.map((code) => ({ code, required: true }));
 const O = (...codes: string[]) => codes.map((code) => ({ code, required: false }));
 const CORE = ["GENERATED_OFFER", "SIGNED_OFFER", "KYC", "PRE_DISBURSEMENT", "GSI_FORM"];
 export const STANDARD_CHECKLIST: ChecklistItem[] = [...R(...CORE), ...O("REMITA_MANDATE"), ...R("INSURANCE_SIGNED")];
+
+/** ARAF vendor financing follows the bank's full documentation list, in order. Invoice confirmation is optional
+ *  here because the invoice-confirmation workflow already blocks disbursement until it is completed. */
+export const VENDOR_FINANCING_CHECKLIST: ChecklistItem[] = [
+  ...R(
+    "GSI_FORM", "CUSTOMER_REQUEST_LETTER", "CAC_CERTIFICATE", "GENERATED_OFFER", "SIGNED_OFFER", "UNDATED_CHEQUES",
+    "DOMICILIATION_AGREEMENT", "DOMICILIATION_UNDERTAKING", "RM_MONITORING_PLEDGE", "PROFORMA_INVOICE", "GUARANTOR_FORM",
+    "PRE_DISBURSEMENT", "PROMOTER_VALID_ID", "CALL_MEMO", "BOOKING_MEMO", "CRMS_SCHEDULE", "ALTMALL_LINE_OF_BUSINESS", "ALTMALL_ONBOARDING_EVIDENCE",
+    "TRUST_RECEIPT", "SET_OFF_AUTHORITY", "REPAYMENT_UNDERTAKING", "RBE_CONCURRENCE", "CREDIT_REPORT",
+    "REMITA_ACTIVATION_EVIDENCE", "INSURANCE_SIGNED", "KYC", "KAFALA_BOND", "LIEN_ON_FINANCED_GOODS",
+  ),
+  ...O("INVOICE_CONFIRMATION_RESPONSE", "REMITA_MANDATE"),
+];
+
 /** Default checklists by product and customer category (the bank's documentation requirements). */
 export const DEFAULT_CHECKLISTS: Record<string, ChecklistItem[]> = {
-  "VENDOR_FINANCING:BUSINESS_OWNER": [...R(...CORE, "UNDATED_CHEQUES", "KAFALA_BOND", "DOMICILIATION_UNDERTAKING"), ...O("REMITA_MANDATE"), ...R("INSURANCE_SIGNED")],
-  "ALT_POWER:BUSINESS_OWNER": [...R(...CORE, "REMITA_MANDATE", "DOMICILIATION_UNDERTAKING", "INSURANCE_SIGNED")],
-  "ALT_POWER:SALARY_EARNER": [...R(...CORE, "REMITA_MANDATE", "INSURANCE_SIGNED")],
-  "ALT_DRIVE:BUSINESS_OWNER": [...R(...CORE, "REMITA_MANDATE", "INSURANCE_SIGNED")],
-  "ALT_DRIVE:SALARY_EARNER": [...R(...CORE, "REMITA_MANDATE", "INSURANCE_SIGNED")],
+  "VENDOR_FINANCING:BUSINESS_OWNER": VENDOR_FINANCING_CHECKLIST,
+  "ALT_POWER:BUSINESS_OWNER": [...R(...CORE, "REMITA_MANDATE", "DOMICILIATION_UNDERTAKING", "INSURANCE_SIGNED", "CALL_MEMO", "BOOKING_MEMO", "CRMS_SCHEDULE")],
+  "ALT_POWER:SALARY_EARNER": [...R(...CORE, "REMITA_MANDATE", "INSURANCE_SIGNED", "CALL_MEMO", "BOOKING_MEMO", "CRMS_SCHEDULE")],
+  "ALT_DRIVE:BUSINESS_OWNER": [...R(...CORE, "REMITA_MANDATE", "INSURANCE_SIGNED", "CALL_MEMO", "BOOKING_MEMO", "CRMS_SCHEDULE")],
+  "ALT_DRIVE:SALARY_EARNER": [...R(...CORE, "REMITA_MANDATE", "INSURANCE_SIGNED", "CALL_MEMO", "BOOKING_MEMO", "CRMS_SCHEDULE")],
   WAKEELBOOST: STANDARD_CHECKLIST,
 };
 export const CHECKLIST_LABELS: Record<string, string> = {

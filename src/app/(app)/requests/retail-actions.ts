@@ -2,15 +2,17 @@
 import { redirect } from "next/navigation";
 import { requireUser } from "../../_lib/auth";
 import { toActionError, type ActionState } from "../../_lib/action";
-import { createRetailDraft, saveRetailDraft, saveProposal, requestException, decideException, recordFinalAssessment, withdrawApplication, setSuspension, type ProposalContent } from "@/server/domain/retail";
+import { createRetailDraft, saveRetailDraft, saveProposal, requestException, decideException, recordFinalAssessment, withdrawApplication, setSuspension, saveOfferPackDetails, type ProposalContent } from "@/server/domain/retail";
 import { submitApplication, performTaskAction } from "@/server/domain/workflow";
 import { proposeBeneficiary } from "@/server/domain/vendors";
-import { recordPaymentEvent, recordFulfilmentTask, recordRepayment, recordServicingAction, closeFacility, decideRestructure } from "@/server/domain/retail-ops";
+import { recordPaymentEvent, recordFulfilmentTask, recordRepayment, recordServicingAction, closeFacility, decideRestructure, confirmTransactionConclusion } from "@/server/domain/retail-ops";
 import { reviewDocument } from "@/server/domain/documents";
 import { currentLowScores, runRetailCreditCheck } from "@/server/domain/retail-credit";
 import { acknowledgeCreditException, proceedWithReason } from "@/server/domain/credit-exception";
 import { invalid } from "@/server/errors";
 import { parseNairaToKobo } from "@/server/money";
+import { insuranceFundingQuote, recordInsuranceFundingAdvice } from "@/server/domain/insurance";
+import { db } from "@/server/db";
 import type { ApplicantType } from "@/server/domain/application-data";
 import type { FulfilmentKind } from "@/server/domain/products";
 
@@ -115,10 +117,14 @@ export async function saveRetailDraftAction(_p: ActionState, fd: FormData): Prom
     const parsed = parseRetailPayload(str(fd, "payload"));
     const r = await saveRetailDraft(ctx, appId, { data: parsed.data, structure: parsed.structure, bvn: parsed.bvn, tin: parsed.tin, directors: parsed.directors, repaymentAccount: parsed.repaymentAccount });
     savedAt = r.savedAt;
+    let insurance: Awaited<ReturnType<typeof insuranceFundingQuote>> = null;
     if (intent === "submit") {
+      insurance = await insuranceFundingQuote(db, appId);
+      if (insurance && str(fd, "insuranceAdvised") !== "1") throw invalid("Confirm that you have told the customer to fund their AltBank account for insurance, then submit.");
       const taskId = str(fd, "taskId");
-      if (taskId) await performTaskAction(ctx, { taskId, action: "RESUBMIT", idempotencyKey: str(fd, "idempotencyKey") });
+      if (taskId) await performTaskAction(ctx, { taskId, action: "RESUBMIT", idempotencyKey: str(fd, "idempotencyKey"), reworkNote: str(fd, "reworkNote") || null });
       else await submitApplication(ctx, appId, str(fd, "idempotencyKey"));
+      if (insurance) await recordInsuranceFundingAdvice(ctx, appId, insurance);
     }
   } catch (e) {
     return toActionError(e);
@@ -127,8 +133,20 @@ export async function saveRetailDraftAction(_p: ActionState, fd: FormData): Prom
   return { ok: true, message: "Draft saved.", data: { savedAt }, nonce: Date.now() };
 }
 
-export async function saveProposalAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+export async function saveOfferPackDetailsAction(_p: ActionState, fd: FormData): Promise<ActionState> {
   const { ctx } = await requireUser();
+  try {
+    await saveOfferPackDetails(ctx, str(fd, "applicationId"), {
+      customerAccountNumber: str(fd, "customerAccountNumber"),
+      disbursementLedgerAccount: str(fd, "disbursementLedgerAccount"),
+    });
+    return { ok: true, message: "Disbursement details saved.", nonce: Date.now() };
+  } catch (e) {
+    return toActionError(e);
+  }
+}
+
+export async function saveProposalAction(_p: ActionState, fd: FormData): Promise<ActionState> {  const { ctx } = await requireUser();
   try {
     const content: Partial<ProposalContent> = {};
     for (const [k, v] of fd.entries()) if (k.startsWith("p_") && typeof v === "string") (content as Record<string, string>)[k.slice(2)] = v;
@@ -231,6 +249,16 @@ export async function suspensionAction(_p: ActionState, fd: FormData): Promise<A
     const suspend = str(fd, "mode") === "suspend";
     await setSuspension(ctx, str(fd, "applicationId"), suspend, str(fd, "reason"));
     return { ok: true, message: suspend ? "Request suspended." : "Request resumed.", nonce: Date.now() };
+  } catch (e) {
+    return toActionError(e);
+  }
+}
+
+export async function concludeTransactionAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  const { ctx } = await requireUser();
+  try {
+    await confirmTransactionConclusion(ctx, str(fd, "applicationId"), str(fd, "reason"));
+    return { ok: true, message: "Transaction conclusion confirmed. It now shows as booked and closed.", nonce: Date.now() };
   } catch (e) {
     return toActionError(e);
   }

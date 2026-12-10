@@ -46,6 +46,12 @@ export function FacilityTimeline({ s }: { s: FacilityState }) {
           )}
         </div>
       </div>
+      {s.offer && (
+        <p className={`fn-offer ${s.offer.tone}`}>
+          <a href="#closing-documents">{s.offer.label}</a>
+          {s.offer.at && <span className="small muted"> · {formatLagos(s.offer.at)}</span>}
+        </p>
+      )}
       {s.delay.length > 0 && (
         <ul className="fn-delay">
           {s.delay.map((d) => (

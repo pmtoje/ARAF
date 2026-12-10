@@ -153,7 +153,7 @@ export interface ExecutiveOpenTask {
  * Every open task institution-wide (optionally for one stage), oldest first, for the God's Eye
  * bottleneck drill-down. Read-only; no sensitive customer identifiers are returned.
  */
-export async function executiveOpenTasks(q: Db, now: Date, opts: { stage?: string | null } = {}): Promise<ExecutiveOpenTask[]> {
+export async function executiveOpenTasks(q: Db, now: Date, opts: { stage?: string | null; workflow?: string | null } = {}): Promise<ExecutiveOpenTask[]> {
   const rows = (
     await q.query<{
       task_id: string;
@@ -174,10 +174,10 @@ export async function executiveOpenTasks(q: Db, now: Date, opts: { stage?: strin
          FROM tasks t JOIN applications a ON a.id = t.application_id
          LEFT JOIN staff s ON s.id = t.assignee_id
          LEFT JOIN service_targets st ON st.stage = t.stage
-        WHERE t.status = 'OPEN' AND ($2::text IS NULL OR t.stage = $2)
+        WHERE t.status = 'OPEN' AND ($2::text IS NULL OR t.stage = $2) AND ($3::text IS NULL OR a.workflow = $3)
         ORDER BY t.entered_at ASC
         LIMIT 500`,
-      [now, opts.stage ?? null],
+      [now, opts.stage ?? null, opts.workflow ?? null],
     )
   ).rows;
   return rows.map((r) => ({ ...r, waiting_secs: num(r.waiting_secs), target_hours: r.target_hours === null ? null : Number(r.target_hours) }));

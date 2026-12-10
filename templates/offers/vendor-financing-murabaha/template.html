@@ -1,0 +1,280 @@
+<style>
+@page{size:A4;margin:0}
+.ol{font-family:Calibri,Carlito,"Segoe UI",Arial,sans-serif;font-size:11.5pt;line-height:1.32;color:#111;background:#e9e9ec;padding:12px 0}
+.ol *{box-sizing:border-box}
+.ol .pg{position:relative;width:210mm;height:297mm;margin:0 auto 12px;background:#fff;padding:13mm 17mm 16mm 17mm;overflow:hidden;page-break-after:always;break-after:page}
+.ol .pg:last-child{page-break-after:auto;break-after:auto}
+.ol .nifi{width:21mm;display:block}
+.ol .ab{width:34mm;display:block;margin:2mm 0 0 -3mm}
+.ol .foot{position:absolute;left:4mm;right:4mm;bottom:9mm;width:calc(100% - 8mm)}
+.ol .pub{position:absolute;left:7mm;bottom:3mm;font-size:8.5pt;color:#333}
+.ol p{margin:0 0 3mm}
+.ol .addr p{margin:0}
+.ol .re{font-weight:600;text-decoration:underline;margin:4mm 0 3mm}
+.ol table.terms{border-collapse:collapse;width:100%;margin:1mm 0}
+.ol table.terms td{vertical-align:top;padding:0 0 3.6mm}
+.ol table.terms td.k{width:52mm;font-weight:600}
+.ol table.terms tr.tight td{padding-bottom:0}
+.ol h3{font-size:11.5pt;font-weight:600;margin:3mm 0 2mm}
+.ol ol,.ol ul{margin:0 0 2.5mm;padding-left:7mm}
+.ol li{margin:0 0 2mm;text-align:justify}
+.ol .j{text-align:justify}
+.ol ol.lr{list-style:lower-roman}
+.ol ol.la{list-style:lower-alpha}
+.ol table.grid{border-collapse:collapse;width:89%;margin:2mm 0 3mm 7mm}
+.ol table.grid td{border:1px solid #222;padding:0 2mm;height:5.4mm}
+.ol .sig{display:flex;justify-content:space-between;margin-top:16mm}
+.ol .sig div{min-width:60mm;font-weight:600}
+.ol .sigline{display:inline-block;min-width:60mm;min-height:16mm;vertical-align:bottom}
+.ol .kf{font-size:11pt}
+.ol .kf .green{background:#c6dfb4;color:#1f3864;padding:2mm 1mm;margin-top:4mm}
+.ol .kf .green div{display:flex;justify-content:space-between;line-height:1.55}
+.ol .kf .green .h{justify-content:center;font-weight:600;margin-bottom:5mm}
+.ol .kf table.box{border-collapse:collapse;width:100%}
+.ol .kf table.box td{border:none;padding:1mm 1.5mm}
+.ol .kf .bx{border:1px solid #222}
+.ol .kf .bh{background:#c5d9f1;text-align:center;font-weight:600;border-bottom:1px solid #222;padding:.5mm 0}
+.ol .kf .r{text-align:right}
+.ol .kf .small{font-size:8pt}
+.ol .kf .grey{background:#ececec}
+@media print{.ol{background:none;padding:0}.ol .pg{margin:0}}
+</style>
+<div class="ol">
+
+<section class="pg">
+<img class="nifi" src="{{asset_nifi}}" alt="NIFI">
+<img class="ab" src="{{asset_altbank}}" alt="The Alternative Bank">
+<div class="addr" style="margin-top:6mm">
+<p>{{offer_date}}</p>
+<p style="font-weight:600">{{customer_name}}</p>
+<p>{{customer_address}}</p>
+<p>Dear Sir,</p>
+</div>
+<p class="re">RE: OFFER LETTER – {{cost_price}} ({{cost_price_words}}) ALTMALLVENDOR FINANCING MURABAHA FACILITY</p>
+<p class="j">Further to your request for the subject facility, we are pleased to inform you that the facility has been approved under the following terms and conditions:</p>
+<table class="terms">
+<tr><td class="k">Contract Type:</td><td>Murabaha</td></tr>
+<tr><td class="k">Facility Type</td><td style="font-weight:600">Vendor Financing</td></tr>
+<tr><td class="k">Bank:</td><td>Alternative Bank Limited (“<b>AltBank</b>”/ “<b>Bank</b>”)</td></tr>
+<tr><td class="k">Customer:</td><td style="font-weight:600">{{customer_name}} (“Customer”)</td></tr>
+<tr><td class="k">Bank Verification Number:</td><td>{{bvn}}</td></tr>
+<tr><td class="k">Tax Identification Number:</td><td>{{tin}}</td></tr>
+<tr><td class="k">Cost Price (a):</td><td>{{cost_price}} ({{cost_price_words}})</td></tr>
+<tr><td class="k">Mark Up rate (b):</td><td>({{markup_rate}} flat)</td></tr>
+<tr><td class="k">Selling Price (a+b):</td><td class="j">{{selling_price}} ({{selling_price_words}}) “this is tentative subject to the final figures in the payment schedule”.</td></tr>
+<tr class="tight"><td class="k">Annual Percentage Rate:</td><td>({{apr}})</td></tr>
+<tr class="tight"><td class="k">Tenor:</td><td>{{tenor_months}} Months</td></tr>
+<tr class="tight"><td class="k">Purpose:</td><td>{{purpose}}</td></tr>
+</table>
+<img class="foot" src="{{asset_footer}}" alt="">
+<div class="pub">aPublic</div>
+</section>
+
+<section class="pg">
+<img class="nifi" src="{{asset_nifi}}" alt="NIFI">
+<table class="terms" style="margin-top:12mm">
+<tr><td class="k">Instalment Payment:</td><td>Equal Monthly payment of {{instalment_amount}} “this is tentative subject to the final figures in the payment schedule”.</td></tr>
+<tr><td class="k">Payment Source:</td><td>The facility will be paid from the Customer’s business proceeds and other cashflow sources available to the Customer</td></tr>
+<tr><td class="k">Family Credit Takaful:</td><td>{{takaful_rate}} per annum payable upfront</td></tr>
+<tr><td class="k">Stamp Duty:</td><td>{{stamp_duty_rate}} of the facility amount payable upfront.</td></tr>
+</table>
+<h3>SECURITY CONDITIONS</h3>
+<ol>
+<li>Third-party guarantee with a notarized statement of net worth and an undated cheque.</li>
+<li>Irrevocable domiciliation of sales proceeds with the Alternative Bank.</li>
+<li>Lien on financed goods</li>
+<li></li>
+</ol>
+<h3 style="margin-top:0">SHARIAH COMPLIANCE:</h3>
+<ol>
+<li>Execution of all relevant agreements between The Bank and the Customer.</li>
+<li>Stages of Transaction are strictly adhered to in sequence to ensure compliance.</li>
+<li>The Customer hereby undertakes to pay a <b>penalty fee of 1% flat per month</b> on any obligation which remains unpaid <b>after 30 days</b>. The Bank shall have the right to <b>debit the Customer’s account</b>, without recourse to the Customer. The penalty fee shall be utilized for <b>Charity purposes</b> as advised by the Bank’s Advisory Committee of Experts. If the Customer’s account is not funded, the penalty fee shall form part of the outstanding amounts payable by the Customer to the Bank.</li>
+</ol>
+<h3>TRANSACTION DYNAMICS</h3>
+<ol>
+<li>The Customer submits executed offer letter, pre-disbursement agreement and any other required document.</li>
+<li>Customer funds the account for the Hamish Jiddiyah (Security Deposit).</li>
+<li>Facility is booked for approved tenor.</li>
+<li>The Customer submits executed Murabaha Sale Agreement.</li>
+<li>Customer’s account is debited monthly for facility payment.</li>
+</ol>
+<h3>A. Other Conditions</h3>
+<ol>
+<li>This Offer letter shall not be binding unless it is accepted unconditionally and returned to the Bank within 30 days from the date hereof. Upon acceptance, it shall remain valid for a period of 90 days, after which it is deemed to have elapsed if the facility is not utilized.</li>
+<li>All expenses incurred in the arrangement, documentation and enforcement of payments under the facility, including all professional, valuation, legal fees, monitoring, taxes and commissions (if any) would be borne by the Customer and the Bank shall be entitled to debit the Customer’s account immediately for such expenses.</li>
+</ol>
+<div class="pub">aPublic</div>
+</section>
+
+<section class="pg">
+<img class="nifi" src="{{asset_nifi}}" alt="NIFI">
+<ol start="3" style="margin-top:4mm">
+<li>The Customer acknowledges that the Bank is a financial institution regulated by Central Bank of Nigeria (CBN).</li>
+<li>The Customer hereby agrees to indemnify the Bank against any loss howsoever occurring that the Bank may incur, as a result of any misrepresentation, irregularity or incompleteness in the information contained in any document submitted to the Bank.</li>
+<li>Funds received into the account when the principal and/or mark-up are past due, will be applied first to the penal charges before the outstanding principal amount and mark-up.</li>
+<li>The facility shall terminate and all sums due to the Bank hereunder shall become immediately due and payable if the Customer commits any breach or defaults under the terms of this facility or any other facility granted the Customer by The Bank or any other bank.</li>
+<li>The Bank reserves the right to terminate this facility and all sums due to the Bank hereunder shall become immediately due and payable if, in the Bank’s opinion, there is any deterioration in the Customer’s credit worthiness and the Customer shall thereafter be notified of such cancellation.</li>
+<li>Where it is necessary to provide Takaful coverage for any or all parts of the facility or security pledged, the Bank shall use any of the Takaful companies in the table below, please indicate your choice from the available options;</li>
+</ol>
+<table class="grid">
+<tr><td style="width:56%">Takaful Companies</td><td>Select any of the options</td></tr>
+<tr><td>Salam Takaful</td><td>{{takaful_choice_salam}}</td></tr>
+<tr><td>Jaiz Takaful</td><td>{{takaful_choice_jaiz}}</td></tr>
+<tr><td>Noor Takaful</td><td>{{takaful_choice_noor}}</td></tr>
+<tr><td>Hilal Takaful Nigeria</td><td>{{takaful_choice_hilal}}</td></tr>
+<tr><td>Crown Takaful</td><td>{{takaful_choice_crown}}</td></tr>
+</table>
+<h3>B. Events of Default</h3>
+<p class="j" style="padding-left:7mm">The occurrence of any of the following events shall cause all outstanding under the facility to be immediately payable:</p>
+<ol class="lr" style="padding-left:14mm">
+<li>If the Customer fails to pay monthly instalment as and when due or the Customer fails to pay outstanding principal sum and profit at maturity of the facility; or</li>
+<li>If the Customer fails to settle, when due, any outstanding amount owed to and advised by the Bank; or</li>
+<li>If the Customer defaults in the performance or observance of any other term, condition or covenant herein and such breach or default shall continue on unremedied after ten (10) days’ notice shall have been given to the Customer or If an order is made; or</li>
+<li>If a distress or execution is levied upon or issued against the Customer’s property and is not discharged within five (5) days or an encumbrancer takes possession of all or any part of the Customer’s undertaking and asset; or</li>
+</ol>
+<div class="pub">aPublic</div>
+</section>
+
+<section class="pg">
+<img class="nifi" src="{{asset_nifi}}" alt="NIFI">
+<ol class="lr" start="5" style="padding-left:14mm;margin-top:4mm">
+<li>If the Customer ceases or threatens to cease to carry on business or if in the opinion of the Bank, there shall be any material adverse change whatsoever in the business, assets, financial condition and operation of the Customer; or</li>
+<li>If the Customer is unable to pay any of the Customer’s debts to any other party; or</li>
+<li>If the Customer does not comply with Environmental and Social (E&amp;S) Laws (where applicable).</li>
+</ol>
+<h3>C. Covenants</h3>
+<p class="j" style="padding-left:7mm">The Customer undertakes that during the validity of the facility while there are any outstanding thereon, it shall:</p>
+<ol class="lr" style="padding-left:14mm">
+<li>Not create or allow to subsist any charge, mortgage, pledge, lien or other encumbrance over the Customer’s assets or undertaking without the Bank’s prior written consent.</li>
+<li>Not to sell, transfer or otherwise dispose of the Customer’s assets or undertaking without the Bank’s prior written consent.</li>
+<li>Not, without the Bank’s prior written consent, make any offer of employment or engage either directly or indirectly any staff of the Bank that is involved in providing advisory or relationship management services in respect of the facility, during the tenor of the facility or within twelve (12) months of the liquidation/payment of the facility.</li>
+<li>At any time and from time to time, upon the written request of the Bank promptly and duly execute and deliver such further instruments and documents and take such further actions as the Bank reasonably may request for the purposes of obtaining or preserving the full benefits of this facility and of the rights and powers herein granted.</li>
+</ol>
+<h3>D. Representations and Warranties</h3>
+<p class="j" style="padding-left:7mm">The Customer represents and warrants to the Bank as follows:</p>
+<ol class="lr">
+<li>The Customer has the power and authority to take up this facility upon the terms and conditions outlined and to observe and perform the Customer’s obligations hereunder.</li>
+<li>That all information relating to the Customer or otherwise relevant to matters contemplated herein as supplied by the Customer to the Bank is true and correct in all material respects.</li>
+<li>There is no pending or threatened action, litigation, arbitration or administrative proceedings before any court, arbitral body or agency which may materially adversely affect the Customer’s financial condition, business or affect the Customer as a going concern and impact the Customer’s ability to service the facility or which may affect the validity or enforceability of this contract. However, if there are pending litigations, the Customer shall so disclose.</li>
+</ol>
+<h3>E. Consent to Disclose Credit Information to Credit Bureaus</h3>
+<ol class="la">
+<li>The Customer hereby consents that the Bank may collect, use and disclose our transaction/ information to the appointed Credit Bureau and that the Credit bureau may use the information for any approved business purposes as may from time to time be prescribed by the Central Bank of Nigeria and/ or any relevant statute.</li>
+<li>The Customer also authorizes the Bank to conduct previous/current credit information checks on us / me from other financial institutions through any relevant means/ agency.</li>
+</ol>
+<div class="pub">aPublic</div>
+</section>
+
+<section class="pg">
+<img class="nifi" src="{{asset_nifi}}" alt="NIFI">
+<h3 style="margin-top:6mm">F. Right of Set-Off</h3>
+<ol class="lr">
+<li>The Customer covenants that in case of default, in addition to any general lien or similar right to which The Bank as a bank may be entitled by law, the Bank may at any time combine or consolidate all or any of the Customer’s accounts with and liabilities to the Bank, set off or transfer any sum(s) standing to the credit of any one or more of such accounts in or towards the satisfaction of any of Customer’s liabilities to the Bank or any other account or in any other respect whether such liabilities be actual or contingent, primary or collateral and several or joint, and notice of the set-off shall thereafter be given to the Customer.</li>
+<li>The Customer covenants to service the facility as and when due. In the event that the Customer fails to service the facility as agreed, and the facility becomes delinquent, the Bank shall have the right to report the delinquent facility to the Central Bank of Nigeria (CBN) through the Credit Risk Management System (CRMS) or by any other means, and request the CBN to exercise its regulatory power to direct all banks and other financial institutions under its regulatory purview to set off the Customer’s indebtedness from any money standing to the Customer’s credit in any other bank account and from any other financial assets they may be holding for the Customer’s benefit.</li>
+<li>The Customer covenants and warrants that the Bank shall have power to set-off the Customer’s indebtedness under this facility agreement from all such monies and funds standing to the Customer’s credit/benefit in all such accounts or from any other financial assets belonging to the Customer and in the custody of any such bank.</li>
+<li>The Customer hereby waives any right of confidentiality whether arising under common law or statute or in any other manner whatsoever and irrevocably agrees that the Customer shall not argue to the contrary before any court of law, tribunal, administrative authority or any other body acting in any judicial or quasi-judicial capacity.</li>
+</ol>
+<h3>G. Lien</h3>
+<p class="j" style="padding-left:7mm">The Customer hereby grants the Bank an irrevocable and unconditional right of lien over the Customer’s assets. The lien shall remain in force for as long as any part of the facility is outstanding.</p>
+<h3>H. Assignment</h3>
+<p class="j" style="padding-left:7mm">The Customer hereby acknowledges that the Bank may sell, transfer, assign, novate or otherwise dispose of all or part of its rights or obligations (including by granting of participations) under this Agreement to another bank or financial institution or to a trust, fund or any other entity which is engaged in or established for the purpose of making, purchasing or investing in , securities or other financial assets. The Customer hereby agrees to execute all documents and take all such steps as may reasonably be required by the Bank to give effect to such an assignment or transfer.</p>
+<div class="pub">aPublic</div>
+</section>
+
+<section class="pg">
+<img class="nifi" src="{{asset_nifi}}" alt="NIFI">
+<h3 style="margin-top:6mm">I. Material Adverse Event</h3>
+<p class="j" style="padding-left:7mm">This Facility shall be withdrawn or terminated if a situation, change or default occurs or threatens to occur which in the opinion of the Bank would adversely affect the ability of the Customer to perform the Customer’s obligations as outlined in this offer letter.  In the event of any such termination, any fees paid by the Customer to the Bank shall not be refunded.</p>
+<h3>J. Taxes</h3>
+<p class="j" style="padding-left:7mm">It is a condition of this offer that the Customer shall bear all taxes including Stamp Duty, and/or any other levies, duties, or charges as may be levied from time to time by the Nigerian Government or the appropriate authorities of the Nigerian Government, including those taxes or charges that may be incurred by the Bank, in accordance with the laws of the Federal Republic of Nigeria for the time being in force, in respect of, or in connection with this facility.</p>
+<h3>K. Waiver</h3>
+<p class="j" style="padding-left:7mm">No failure or delay by the Bank in exercising any remedy, power or right hereunder shall operate as a waiver or impairment thereof nor shall it affect or impair any such remedies, powers or rights in respect of any subsequent default.</p>
+<h3>L. Notices and Complaints</h3>
+<ol class="lr">
+<li>All notices, consents, requests, demands, and other communications required hereunder or given pursuant to this Facility shall be in writing addressed to that Party at its respective address and delivered personally or sent by Short Message Service (SMS), post, courier or email.</li>
+<li>Any complaint arising from this facility shall be made in writing and delivered to the Bank personally or sent by post, courier or email at the address set out below or at such other current address as is specified by The Bank to the Customer by notice;</li>
+</ol>
+<div style="padding-left:7mm;margin-bottom:4mm">To: Alternative Bank Limited<br>22 Marina, Lagos<br><b>Attention:</b> Head, Customer Experience,<br><b>Email:</b> help@altbank.ng<br><b>Phone number:</b> 01-7000-555</div>
+<p>Iii. Where necessary, the Customer may escalate to CBN using the following information; To:</p>
+<div style="padding-left:7mm">Consumer Protection Department<br>Central Bank of Nigeria<br>P.M.B 0187<br>CBD, Abuja<br>Email: <u style="color:#0563c1">cpd@cbn.gov.ng</u></div>
+<div class="pub">aPublic</div>
+</section>
+
+<section class="pg">
+<img class="nifi" src="{{asset_nifi}}" alt="NIFI">
+<h3 style="margin-top:4mm">M. Cooling Off Period:</h3>
+<p class="j" style="padding-left:7mm">The Customer may cancel this facility within 3 days after signing without any penalty or charges, however, the Customer reserves the right to waive this option by notifying the Bank in writing.</p>
+<p>Please indicate your acceptance of these terms in the space provided below.</p>
+<p style="margin:0">Yours faithfully,</p>
+<p><b>For:</b> Alternative Bank Limited.</p>
+<div class="sig">
+<div><span class="sigline">{{bank_signature_1}}</span><br>{{bank_signatory_1_name}}<br>{{bank_signatory_1_title}}</div>
+<div><span class="sigline">{{bank_signature_2}}</span><br>{{bank_signatory_2_name}}<br>{{bank_signatory_2_title}}</div>
+</div>
+<p style="text-decoration:underline;margin-top:4mm">MEMORANDUM OF ACCEPTANCE AND UNDERTAKING</p>
+<p style="font-size:12pt;line-height:1.6">I, {{customer_name}} hereby accept the terms and conditions contained in this offer letter dated {{offer_date}}</p>
+<p style="margin-top:8mm">Signature: <span class="sigline">{{customer_signature}}</span></p>
+<p>Date: {{signature_date}}</p>
+<p style="margin-bottom:1mm">In the presence of:</p>
+<div style="font-weight:600;line-height:1.7">{{witness_name}}<br>{{witness_occupation}}<br>{{witness_address}}</div>
+<div style="margin-top:4mm"><span class="sigline">{{witness_signature}}</span></div>
+<div class="pub">aPublic</div>
+</section>
+
+<section class="pg kf">
+<p style="margin-top:6mm">The Key Facts Statements shown below summarizes the key information of the facility you are interested in and can be used for comparison purposes between different credit providers.</p>
+<div class="green">
+<div class="h">ANNUAL &nbsp;PERCENTAGE &nbsp;RATE &nbsp;COMPUTATION</div>
+<div><span>FACILITY TYPE</span><span>MURABAHA</span></div>
+<div><span>COST OF FACILITY</span><span>{{total_markup_plain}}</span></div>
+<div><span>FACILITY AMOUNT/NET AMOUNT</span><span>{{cost_price_plain}}</span></div>
+<div><span>NO. OF PAYMENT IN 1 YEAR</span><span>{{payments_per_year}}</span></div>
+<div><span>TOTAL NUMBER OF PAYMENT</span><span>{{total_payments}}</span></div>
+<div style="margin-top:3mm"><span>APR</span><span>{{apr}}</span></div>
+</div>
+<table style="width:100%;border-collapse:collapse;margin-top:4mm"><tr>
+<td style="width:47%;vertical-align:top;padding-top:8mm">
+<div class="bx"><div class="bh">THE FACILITY</div>
+<table class="box"><tr><td>Facility Amount:</td><td class="r">{{cost_price}}</td></tr><tr><td>Tenor:</td><td class="r">{{tenor_months}} Months</td></tr><tr><td>Mark-up rate:</td><td class="r">{{markup_rate_2dp}} &nbsp;FIXED</td></tr><tr><td>Collateral</td><td class="r">No</td></tr></table></div>
+</td><td style="width:6%"></td>
+<td style="vertical-align:top">
+<div class="bx"><div class="bh">TOTAL COST TO CUSTOMER</div>
+<div style="padding:2mm 1.5mm;font-size:9.5pt"><p>Total amount you will pay &nbsp;{{selling_price}}</p><p>This means you will pay {{total_markup}} for every {{cost_price}}.</p><p style="margin:0">Annual Percentage Rate (APR): &nbsp; &nbsp;{{apr}}</p><div class="small">This reflects the total cost of the facility on a yearly basis expressed as percentage, using the information at the disclosure date. It is a useful tool for comparison with similar facility.</div></div></div>
+</td></tr></table>
+<div class="bx" style="margin-top:6mm"><div class="bh">Specific information about your facility</div>
+<table class="box">
+<tr><td>Facility received</td><td class="r">{{cost_price}}</td></tr>
+<tr class="grey"><td>Mark-up rate</td><td class="r">{{markup_rate_2dp}}</td></tr>
+<tr><td>Total mark-up charge</td><td class="r">{{total_markup}}</td></tr>
+<tr class="grey"><td>Total fees and charges</td><td class="r">{{total_fees}}</td></tr>
+<tr><td>Total cost of facility</td><td class="r">{{total_markup}}</td></tr>
+</table></div>
+<div style="width:47%;margin-left:53%"><div class="bx"><div class="bh">(B) Third party fees/charges</div>
+<table class="box" style="font-size:9.5pt"><tr><td><b>Stamp duty</b></td><td class="r"><b>{{stamp_duty_amount}}</b></td></tr><tr><td><b>Total (B)</b></td><td class="r"><b>{{stamp_duty_amount}}</b></td></tr></table></div></div>
+<div class="pub">aPublic</div>
+</section>
+
+<section class="pg kf">
+<div style="width:47%;margin-top:4mm"><div class="bx"><div class="bh">(A) Credit prover's fees</div>
+<table class="box" style="font-size:9.5pt"><tr><td>Takaful Contribution</td><td class="r"><b>{{takaful_amount}}</b></td></tr><tr><td><b>Total (A)</b></td><td class="r"><b>{{takaful_amount}}</b></td></tr><tr><td>Total fees and charges (A+B)</td><td class="r"><b>{{total_fees}}</b></td></tr></table></div></div>
+<p style="text-align:center;text-decoration:underline;margin-top:14mm">Penalties and Additional Requirements</p>
+<ul class="j">
+<li><b>Late payment:</b> If a payment is more than 30 days late from due date, you will be charged with 1% flat per month on the overdue amount. The penalty fee shall be utilized for Charity purposes as advised by the Bank's Advisory Committee of Experts.</li>
+<li><b>Cooling Off Period:</b> You may cancel your facility contract within 3 days after signing.</li>
+<li><b>Variations:</b> The mark-up rates, and fees and charges, disclosed here may change, including during your contract. You should receive notice of any change after your contract is entered into.</li>
+</ul>
+<div style="background:#e0e0e0;text-align:center;padding:1mm;margin-top:6mm">Have a complaint or query?</div>
+<p style="margin-top:2mm">Do not hesitate to reach out to the Bank through the following</p>
+<div style="background:#f2f2f2;font-size:9pt;padding:1mm">Telephone: 0201-7000555 &nbsp; Address: 239, Ikorodu Road, Lagos. &nbsp; Email: help@altbank.ng</div>
+<p style="font-weight:600;margin-top:6mm" class="j">If dissatisfied with the resolution of your complaint, you can escalate the complaint to the Consumer Protection Department of Central Bank by writing to the Director, Consumer Protection Department, CBN, Abuja, or send an email to cpd@cbn.gov.ng.</p>
+<p style="font-weight:600;margin:6mm 0 0">Formula for calculating Annual Percentage Rate (APR)</p>
+<p>APR = 2nc/L(N+1)</p>
+<table style="width:100%;border-collapse:collapse"><tr>
+<td style="width:50%;vertical-align:top">c = Total cost of facility<br>L = Facility amount or Net amount<br>n= Number of payment periods in 1 year<br>N=Total number of payments to pay off the facility</td>
+<td style="vertical-align:top"><div style="display:flex;gap:2mm"><span>Name:</span><b>{{customer_name}}</b></div><div style="margin-top:3mm">Signature <span class="sigline">{{customer_signature}}</span></div></td>
+</tr></table>
+<div class="pub">aPublic</div>
+</section>
+
+</div>

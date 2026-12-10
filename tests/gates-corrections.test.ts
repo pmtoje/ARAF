@@ -142,68 +142,39 @@ describe("rejection and correction routing", () => {
     expect(v.rows.map((r) => r.version_no)).toEqual([1, 2]);
   });
 
-  it("later credit correction returns to the first reviewer, who can ask the initiator for documents; returns to the originating stage", async () => {
+  it("a Unit Head return goes to the initiator; the resubmission goes straight back to that Unit Head", async () => {
     const id = await atFirstReview();
-    const firstReviewer = (await openTaskOf(id)).email;
     await approveFirstReview(id);
     await act(id, "APPROVE"); // second
-    expect((await openTaskOf(id)).stage).toBe("UNIT_HEAD_REVIEW");
+    const uh = await openTaskOf(id);
+    expect(uh.stage).toBe("UNIT_HEAD_REVIEW");
     await act(id, "RETURN", { reason: "Rent receipt illegible" });
     let t = await openTaskOf(id);
-    expect(t.stage).toBe("CREDIT_CORRECTION");
-    expect(t.email).toBe(firstReviewer);
-    await act(id, "REQUEST_INITIATOR", { reason: "Please re-upload rent receipt" });
-    t = await openTaskOf(id);
     expect(t.stage).toBe("INITIATOR_CORRECTION");
+    expect(t.email).toBe("rm.ade@altbank.ng");
     const rm = await ctxFor("rm.ade@altbank.ng");
     await uploadDocument(rm, { applicationId: id, category: "RENT_RECEIPT", filename: "rent-v2.pdf", data: makePdf("rent v2") });
     await act(id, "RESUBMIT");
     t = await openTaskOf(id);
-    expect(t.stage).toBe("CREDIT_CORRECTION");
-    expect(t.email).toBe(firstReviewer);
-    await act(id, "RESUBMIT");
-    t = await openTaskOf(id);
-    expect(t.stage).toBe("UNIT_HEAD_REVIEW");
-    expect(t.email).toBe("unit.head@altbank.ng");
-    // Approvals still valid (non-material)
+    expect([t.stage, t.email]).toEqual(["UNIT_HEAD_REVIEW", uh.email]);
+    // Nothing earlier is re-run: the credit approvals stand.
     const inv = await db.query("SELECT count(*)::int AS n FROM decisions WHERE application_id = $1 AND invalidated_at IS NOT NULL", [id]);
     expect(inv.rows[0].n).toBe(0);
   });
 
-  it("material change requires fresh credit review, recalculates the route and invalidates prior approvals", async () => {
+  it("a major change on resubmission still goes straight back to the person who returned it, and is recorded", async () => {
     const id = await atFirstReview(NAIRA(4_000_000));
     await approveFirstReview(id);
     await act(id, "APPROVE");
-    await act(id, "RETURN", { reason: "Amount must be revised" }); // Unit Head
-    await act(id, "REQUEST_INITIATOR", { reason: "Revise amount and items" });
+    const uh = await openTaskOf(id);
+    await act(id, "RETURN", { reason: "Amount must be revised" }); // Unit Head -> initiator
     const rm = await ctxFor("rm.ade@altbank.ng");
-    await saveDraft(rm, id, { data: { requestedAmountKobo: NAIRA(15_000_000), items: [{ description: "Fridges", quantity: 10, unitCostKobo: NAIRA(1_500_000) }] } });
-    await act(id, "RESUBMIT");
-    const app = await appRow(id);
-    expect(app.route).toBe(2);
+    await saveDraft(rm, id, { data: { requestedAmountKobo: NAIRA(3_000_000), items: [{ description: "Fridges", quantity: 2, unitCostKobo: NAIRA(1_500_000) }] } });
+    const res = await act(id, "RESUBMIT");
+    expect(res.message).toMatch(/Resubmitted to .*underwriting details changed/);
     const t = await openTaskOf(id);
-    expect(t.stage).toBe("FIRST_CREDIT_REVIEW");
-    expect(t.email).toBe("co2@altbank.ng");
-    const dec = (await db.query("SELECT stage, action, invalidated_at, v.version_no FROM decisions d JOIN application_versions v ON v.id = d.version_id WHERE d.application_id = $1 ORDER BY d.seq", [id])).rows;
-    const approvals = dec.filter((d) => ["APPROVE", "PROCEED"].includes(d.action));
-    expect(approvals.length).toBe(2);
-    expect(approvals.every((d) => d.invalidated_at)).toBe(true);
-    expect(approvals.every((d) => d.version_no === 1)).toBe(true);
-    expect((await audits("ROUTE_RECALCULATED")).length).toBe(1);
-    // Old assessment superseded: approval needs a new one for the new version.
-    const ctx = await ctxFor("co2@altbank.ng");
-    for (let i = 1; i <= 3; i++) await uploadDocument(ctx, { applicationId: id, category: "CREDIT_REPORT", filename: `n${i}.pdf`, data: makePdf("n") });
-    await expect(act(id, "APPROVE", { invoiceLogged: true, invoiceDialogConfirmed: true })).rejects.toThrow(/APR calculation/);
-  });
-
-  it("reassessment during credit correction sends the case back through first review", async () => {
-    const id = await atFirstReview();
-    await approveFirstReview(id);
-    await act(id, "APPROVE");
-    await act(id, "RETURN", { reason: "Recheck DSR" });
-    await prepareFirstReview(id); // new reports + new assessment
-    await act(id, "RESUBMIT");
-    expect((await openTaskOf(id)).stage).toBe("FIRST_CREDIT_REVIEW");
+    expect([t.stage, t.email]).toEqual(["UNIT_HEAD_REVIEW", uh.email]);
+    expect((await audits("MATERIAL_CHANGE_ON_RESUBMISSION")).length).toBe(1);
   });
 
   it("business endorsement return goes to the initiator and back to the endorser", async () => {

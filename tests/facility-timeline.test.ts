@@ -15,9 +15,9 @@ async function cxCase() {
       r.maxTenorMonths = 36;
     }
   }));
-  const id = (await db.query("INSERT INTO staff (email, full_name, region, business_unit, status) VALUES ('cx.one@altbank.ng','Ada CX-Reviewer','LAGOS','Credit','ACTIVE') RETURNING id")).rows[0].id;
-  await db.query("INSERT INTO role_assignments (staff_id, role, active) VALUES ($1,'CX_CREDIT_REVIEWER',true)", [id]);
-  return createRetailCase({ channel: "TL", product: "VENDOR_FINANCING", profile: "BUSINESS_OWNER", amountKobo: 2_000_000_00, tenorMonths: 12, incomeBasisKobo: 10_000_000_00, proposedMonthlyKobo: 200_000_00 });
+  const app = await createRetailCase({ channel: "TL", product: "VENDOR_FINANCING", profile: "BUSINESS_OWNER", amountKobo: 2_000_000_00, tenorMonths: 12, incomeBasisKobo: 10_000_000_00, proposedMonthlyKobo: 200_000_00 });
+  await act(app, "APPROVE", {}); // the Unit Head approves before the CX reviewer (bank process flow, Dec 2026)
+  return app;
 }
 
 beforeEach(async () => {

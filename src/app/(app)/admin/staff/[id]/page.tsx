@@ -55,10 +55,15 @@ export default async function StaffDetail({ params, searchParams }: { params: Pr
               {assignments.map((a) => (
                 <tr key={a.id}>
                   <td>{ROLE_LABELS[a.role as Role] ?? a.role}</td>
-                  <td className="small">{(a.regions?.length ? a.regions.join(", ") : a.region) ?? "—"} {a.business_unit && `· ${a.business_unit}`}{a.team && ` · team ${a.team}`}</td>
+                  <td className="small">{(a.regions?.length ? a.regions.join(", ") : a.region) ?? "—"} {a.business_unit && `· ${a.business_unit}`}{a.role === "TEAM_LEAD" ? ` · ${a.teams?.length ? `teams ${a.teams.join(", ")}` : "all teams"}` : a.team ? ` · team ${a.team}` : ""}</td>
                   <td className="small">{formatLagos(a.granted_at)}{a.granted_by_name && <div className="muted">by {a.granted_by_name}</div>}</td>
                   <td>{a.active ? <span className="badge badge-green">Active</span> : <span className="badge">Revoked {formatLagos(a.revoked_at)}{a.revoked_by_name && ` by ${a.revoked_by_name}`}</span>}</td>
-                  <td>{a.active && !self && <RevokeRoleButton staffId={id} role={a.role} />}</td>
+                  <td>
+                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}>
+                      {a.active && a.role === "TEAM_LEAD" && <Link className="btn btn-sm btn-ghost" href="/admin/team-leads">Edit coverage</Link>}
+                      {a.active && !self && <RevokeRoleButton staffId={id} role={a.role} />}
+                    </div>
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -68,7 +73,7 @@ export default async function StaffDetail({ params, searchParams }: { params: Pr
       {!self && s.status === "ACTIVE" && (
         <div className="card">
           <h2>Grant role</h2>
-          <p className="small muted">Credit Lead 1/2 and the North/South ANM Lead positions have a single holder. ANM requires a state. Legal/Shariah reviewers must first be in the approved recipient group.</p>
+          <p className="small muted">The North/South ANM Lead positions have a single holder. Credit Lead 1/2 and Product Manager (Altpower) may be held by several people at once. ANM requires a state. Legal/Shariah reviewers must first be in the approved recipient group. To change an existing Team Lead&apos;s states or teams, use <Link href="/admin/team-leads">Team Lead coverage</Link> — there is no need to revoke the role.</p>
           <GrantRoleForm
             staffId={id}
             regions={[...REGIONS]}

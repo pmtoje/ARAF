@@ -416,7 +416,7 @@ export async function buildDhReport(q: Db, p: DhPeriod, now: Date) {
   const FUNCTIONS: [string, string[]][] = [
     ["Credit (Credit Officers, Credit Leads, CX)", ["CREDIT_OFFICER_1", "CREDIT_OFFICER_2", "CREDIT_OFFICER_3", "CREDIT_LEAD_1", "CREDIT_LEAD_2", "CX_CREDIT_REVIEWER"]],
     ["Operations (disbursement, invoice confirmation, vendors, collections)", ["DISBURSEMENT_OFFICER_1", "DISBURSEMENT_OFFICER_2", "INVOICE_CONFIRMATION_OFFICER", "VENDOR_MANAGER", "COLLECTIONS_OFFICER"]],
-    ["Retail business review (Team Leads, Head of Retail Sales, Head of Unit, OSS)", ["TEAM_LEAD", "HEAD_OF_RETAIL_SALES", "HEAD_OF_UNIT", "OUTLET_SERVICE_SUPERVISOR"]],
+    ["Retail business review (Team Leads, Head of Retail Sales, Head of Unit, OSS)", ["TEAM_LEAD", "HEAD_OF_RETAIL_SALES", "HEAD_OF_UNIT", "OUTLET_SERVICE_SUPERVISOR", "ALTPOWER_PRODUCT_MANAGER"]],
     ["AltPhones (Delight Officers, Smile Associates, BPMs, Product Manager)", ["DELIGHT_OFFICER", "SMILE_ASSOCIATE", "BUSINESS_PERFORMANCE_MANAGER", "ALTPHONES_PRODUCT_MANAGER"]],
     ["Agency banking (ANMs and ANM Leads)", ["ANM", "ANM_LEAD_NORTH", "ANM_LEAD_SOUTH"]],
     ["Relationship Managers (DBC, not mapped to a unit)", ["RM"]],

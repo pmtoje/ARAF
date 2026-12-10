@@ -33,7 +33,7 @@ export async function holdsRole(q: Db, staffId: string, role: string): Promise<b
  *     disbursement officers) - handoffs never remove historical access;
  *   - a member of an approved Legal / Shariah Compliance closure group whose group received the
  *     case's closure pack (requires the LEGAL_REVIEWER / SHARIAH_REVIEWER role).
- *   - the Super Admin (every request);
+ *   - the Super Admin (every request); retail leadership and the Divisional Head (every submitted retail request);
  *   - a supervisor of the originator (Team Lead, Unit Head, Divisional Head, RBE, Merchant Officer Head), or a
  *     Unit Head for requests in their region or pinned to them (see supervision()).
  */
@@ -62,20 +62,24 @@ export async function caseAccess(q: Db, staffId: string, appId: string): Promise
   if (row.shariah) capacities.push("SHARIAH_RECIPIENT");
   // Retail scopes: assigned RM, team, outlet, retail leadership, exception authority, collections.
   const rr = (
-    await q.query<{ assigned_rm: boolean; team: boolean; outlet: boolean; leadership: boolean; exception: boolean; collections: boolean; cx_oversight: boolean }>(
+    await q.query<{ assigned_rm: boolean; team: boolean; outlet: boolean; leadership: boolean; exception: boolean; collections: boolean; cx_oversight: boolean; altpower_pm: boolean; retail_pm: boolean }>(
       `WITH a AS (SELECT * FROM applications WHERE id = $2 AND workflow = 'RETAIL'),
             mine AS (SELECT role, team FROM role_assignments WHERE staff_id = $1 AND active)
        SELECT
          EXISTS (SELECT 1 FROM a WHERE a.assigned_rm_id = $1 AND EXISTS (SELECT 1 FROM mine WHERE role = 'RM')) AS assigned_rm,
          EXISTS (SELECT 1 FROM a JOIN mine ON mine.role = 'TEAM_LEAD' AND mine.team IS NOT NULL AND mine.team = a.team WHERE a.stage <> 'DRAFT') AS team,
          EXISTS (SELECT 1 FROM a JOIN locations l ON l.id = a.outlet_location_id WHERE l.oss_staff_id = $1 AND a.stage <> 'DRAFT' AND EXISTS (SELECT 1 FROM mine WHERE role = 'OUTLET_SERVICE_SUPERVISOR')) AS outlet,
-         EXISTS (SELECT 1 FROM a WHERE a.stage <> 'DRAFT' AND EXISTS (SELECT 1 FROM mine WHERE role IN ('HEAD_OF_RETAIL_SALES','HEAD_OF_UNIT'))) AS leadership,
+         EXISTS (SELECT 1 FROM a WHERE a.stage <> 'DRAFT' AND EXISTS (SELECT 1 FROM mine WHERE role IN ('HEAD_OF_RETAIL_SALES','HEAD_OF_UNIT','DIVISIONAL_HEAD'))) AS leadership,
          EXISTS (SELECT 1 FROM policy_exceptions pe WHERE pe.application_id = $2 AND pe.approver_role IN (SELECT role FROM mine)) AS exception,
          EXISTS (SELECT 1 FROM facilities f WHERE f.application_id = $2 AND EXISTS (SELECT 1 FROM mine WHERE role = 'COLLECTIONS_OFFICER')) AS collections,
          EXISTS (SELECT 1 FROM applications cxapp
                   WHERE cxapp.id = $2
                     AND EXISTS (SELECT 1 FROM mine WHERE role IN ('CREDIT_LEAD_1','CREDIT_LEAD_2','MERCHANT_OFFICER_HEAD','CX_GROUP_HEAD'))
-                    AND EXISTS (SELECT 1 FROM decisions d WHERE d.application_id = cxapp.id AND d.actor_role = 'CX_CREDIT_REVIEWER')) AS cx_oversight`,
+                    AND EXISTS (SELECT 1 FROM decisions d WHERE d.application_id = cxapp.id AND d.actor_role = 'CX_CREDIT_REVIEWER')) AS cx_oversight,
+         EXISTS (SELECT 1 FROM a WHERE a.stage <> 'DRAFT' AND a.product_code = 'ALT_POWER'
+                   AND EXISTS (SELECT 1 FROM mine WHERE role = 'ALTPOWER_PRODUCT_MANAGER')) AS altpower_pm,
+         EXISTS (SELECT 1 FROM a WHERE a.stage <> 'DRAFT' AND a.product_code IN ('ALT_POWER','ALT_DRIVE','VENDOR_FINANCING')
+                   AND EXISTS (SELECT 1 FROM mine WHERE role = 'PRODUCT_MANAGER')) AS retail_pm`,
       [staffId, appId],
     )
   ).rows[0];
@@ -84,6 +88,7 @@ export async function caseAccess(q: Db, staffId: string, appId: string): Promise
   if (rr?.outlet) capacities.push("OUTLET_SUPERVISOR");
   if (rr?.leadership) capacities.push("RETAIL_LEADERSHIP");
   if (rr?.cx_oversight) capacities.push("CX_OVERSIGHT");
+  if (rr?.altpower_pm || rr?.retail_pm) capacities.push("PRODUCT_MANAGER");
   if (rr?.exception) capacities.push("EXCEPTION_AUTHORITY");
   if (rr?.collections) capacities.push("COLLECTIONS");
   // A Unit Head notified that a Team Lead skipped the business photograph can open that request (read access).
@@ -106,11 +111,15 @@ export async function caseAccess(q: Db, staffId: string, appId: string): Promise
   if (approver.rowCount) capacities.push("APPROVER");
   // The Super Admin sees every request.
   if (await holdsRole(q, staffId, "SUPER_ADMIN")) capacities.push("SUPER_ADMIN");
+  // WakeelBoost merger (Dec 2026): a Unit Head – Payments and Collections sees every submitted WakeelBoost request.
+  const wakeel = (await q.query<{ wakeel: boolean }>("SELECT workflow = 'WAKEELBOOST' AND stage <> 'DRAFT' AS wakeel FROM applications WHERE id = $1", [appId])).rows[0]?.wakeel ?? false;
+  if (wakeel && (await holdsRole(q, staffId, "UNIT_HEAD_PAYMENTS_COLLECTIONS"))) capacities.push("PAYMENTS_COLLECTIONS");
   // Supervisors see the submitted requests of the people they oversee (RM → Team Lead → Unit Head → Divisional
   // Head; RBE; Merchant Officer Head), requests in the regions of their Unit Head role, and requests on which they
   // are the pinned Unit Head. Viewing never grants an action: actions still require the assigned task.
   if (!capacities.includes("SUPER_ADMIN")) {
     const sv = await supervision(q, staffId);
+    // Read-only, as the performance reports that list these requests (unchanged by the Unit Head split).
     if (sv.staffIds.length || sv.teams.length || sv.regions.length || (await holdsRole(q, staffId, "UNIT_HEAD"))) {
       const hit = await q.query(
         `SELECT 1 FROM applications a JOIN staff i ON i.id = a.initiator_id WHERE a.id = $1 AND a.stage <> 'DRAFT' AND (

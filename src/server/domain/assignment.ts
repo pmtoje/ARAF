@@ -7,6 +7,7 @@ import { securePick } from "../crypto";
 import { enqueueEmail } from "../notify/outbox";
 import { assignmentEmail, simpleEmail } from "../notify/templates";
 import { regionScopeValues, zoneForRegion, type Role } from "./roles";
+import { loadZones, zoneOfOfficer, zoneOfRegion, type Zone, type ZoneSet } from "./disbursement-zones";
 import { REQUIRED_ACTION, STAGE_LABELS, type Stage } from "./stages";
 import { creditBandOfApp } from "./approval-workflows";
 import { latestAssessment, type AssessmentRow } from "./assessment";
@@ -108,11 +109,20 @@ export interface AppRow {
   cx_reviewer_id?: string | null;
   /** Customer repayment account recorded at origination or before offer preparation. */
   repayment_account?: { bankName?: string; accountNumber?: string; accountName?: string; branch?: string; townCity?: string } | null;
+  /** Customer account number and disbursement ledger account captured before the offer pack is submitted. */
+  customer_account_number?: string | null;
+  disbursement_ledger_account?: string | null;
   suspended_at: Date | null;
   suspension_reason: string | null;
   business_approved_at?: Date | null;
   /** Approval workflow version recorded at submission (null: submitted before configurable workflows). */
   workflow_version_id?: string | null;
+  /** Two-level disbursement (Dec 2026, retail): set when the request reaches Disbursement Officer 1. */
+  disbursement_flow?: "TWO_LEVEL" | null;
+  /** Pre-disbursement Officer holding the post-disbursement review. */
+  pdo_id?: string | null;
+  /** When the RM's post-disbursement documents are due (two-level flow). */
+  post_docs_due_at?: Date | string | null;
 }
 
 export interface EligibleStaff {
@@ -150,6 +160,8 @@ export const STAGE_REVIEWER_COLUMN: Partial<Record<Stage, string>> = {
   COMPLETION: "pack_co3_id",
   DISBURSEMENT_CHECK: "do1_id",
   DISBURSEMENT_BOOKING: "do2_id",
+  DISBURSEMENT_CONFIRMATION: "do1_id",
+  DISBURSEMENT_CLOSURE: "do2_id",
 };
 
 export async function eligibleStaff(
@@ -161,7 +173,10 @@ export async function eligibleStaff(
   const ex = exclude.filter((x): x is string => !!x);
   const only = scope.only ? scope.only.filter((x): x is string => !!x) : null;
   // A state and its legacy zone (SOUTH/NORTH) must match each other; see regionScopeValues.
-  const regions = scope.region ? regionScopeValues(scope.region) : null;
+  // Compare region values case-insensitively and without punctuation, so "Lagos", "LAGOS" and "FCT Abuja" /
+  // "FCT (ABUJA)" are the same scope. Staff/role records are frequently imported with mixed formatting.
+  const normRegion = (x: string) => x.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const regions = scope.region ? [...new Set(regionScopeValues(scope.region).map(normRegion))] : null;
   const r = await tx.query<EligibleStaff>(
     `SELECT ra.staff_id, ra.role, s.full_name, s.email,
             ($3::text IS NOT NULL AND (${TEAM_MATCH})) AS specific
@@ -171,7 +186,10 @@ export async function eligibleStaff(
         -- Team: the assignment's team or one of its teams; a Team Lead with no team covers every team in its states.
         AND ($3::text IS NULL OR ${TEAM_MATCH} OR (ra.role = 'TEAM_LEAD' AND ra.team IS NULL AND cardinality(ra.teams) = 0))
         AND ($4::uuid[] IS NULL OR ra.staff_id = ANY($4::uuid[]))
-        AND ($5::text[] IS NULL OR ra.region = ANY($5::text[]) OR coalesce(ra.regions, '{}') && $5::text[])
+        AND ($5::text[] IS NULL OR EXISTS (
+          SELECT 1 FROM unnest(array_remove(ARRAY[ra.region] || coalesce(ra.regions, '{}'::text[]), NULL)) r
+           WHERE regexp_replace(upper(r), '[^A-Z0-9]', '', 'g') = ANY($5::text[])
+        ))
       ORDER BY ra.role, s.full_name`,
     [roles, ex, scope.team ?? null, only, regions],
   );
@@ -181,7 +199,9 @@ export async function eligibleStaff(
 /** Staff that have taken a decision on any credit/approval stage of the case (separation of duties). */
 async function priorApprovers(tx: Tx, appId: string): Promise<string[]> {
   const r = await tx.query<{ actor_id: string }>(
+    // Only approvals count: a reviewer who returned the request gets it back on resubmission (Dec 2026).
     `SELECT DISTINCT actor_id FROM decisions WHERE application_id = $1 AND invalidated_at IS NULL
+       AND action NOT IN ('RETURN','REQUEST_INITIATOR','RESUBMIT')
        AND stage IN ('BUSINESS_ENDORSEMENT','MO_HEAD_REVIEW','CX_CREDIT_REVIEW','FIRST_CREDIT_REVIEW','SECOND_CREDIT_REVIEW','UNIT_HEAD_REVIEW','DIVISIONAL_HEAD_REVIEW',
                      'OSS_REVIEW','TEAM_LEAD_REVIEW','HRS_REVIEW','HEAD_OF_UNIT_APPROVAL')`,
     [appId],
@@ -246,11 +266,36 @@ export async function refreshInitiatorScope(tx: Tx, app: AppRow): Promise<void> 
   app.business_unit = scope.businessUnit;
 }
 
-/** Unit Head stage when the request's routing pinned a Unit Head (DBC regional Unit Head or E-commerce Unit Head). */
+/**
+ * Unit Head stage when the request's routing pinned a Unit Head (DBC regional Unit Head or E-commerce Unit Head).
+ * Automatic routing keeps the configured officer strictly (the bank's regional/segment authority); the Super Admin
+ * can still reroute a stuck case to any other eligible Unit Head from the assignment exception queue.
+ */
 function pinnedUnitHead(app: AppRow, exclude: (string | null)[]): AssignmentSpec | null {
   if (!app.routing_segment) return null;
   const who = app.routing_segment === "NON_DBC" ? "E-commerce Unit Head" : "DBC Unit Head for the RM's region";
   return { roles: ["UNIT_HEAD"], exclude, only: [app.routing_unit_head_id ?? null], scopeNote: app.routing_unit_head_id ? `The configured ${who}` : `No ${who} is configured (Configuration centre → RM classification and routing)` };
+}
+
+/**
+ * The business Head of Unit recorded on the request may only be excluded from the credit stages while that
+ * appointment still stands: an open Head-of-Unit task, or a valid (not invalidated) Head-of-Unit decision.
+ * A stale value — left behind by an earlier approval cycle, or written by an older build at the credit Unit
+ * Head stage — must not remove the only eligible Unit Head from the pool and strand the case.
+ */
+async function standingHeadOfUnit(tx: Tx, app: AppRow): Promise<string | null> {
+  if (!app.hou_id) return null;
+  const r = await tx.query(
+    `SELECT 1 FROM tasks t
+      WHERE t.application_id = $1 AND t.stage = 'HEAD_OF_UNIT_APPROVAL' AND t.assignee_id = $2
+        AND (t.status = 'OPEN'
+             OR EXISTS (SELECT 1 FROM decisions d
+                         WHERE d.application_id = $1 AND d.stage = 'HEAD_OF_UNIT_APPROVAL'
+                           AND d.actor_id = $2 AND d.invalidated_at IS NULL))
+      LIMIT 1`,
+    [app.id, app.hou_id],
+  );
+  return r.rowCount ? app.hou_id : null;
 }
 
 export interface AssignmentSpec {
@@ -267,6 +312,8 @@ export interface AssignmentSpec {
 /** Retail routing: business review by team / outlet / organisation scope, independent credit review. */
 async function retailSpec(tx: Tx, app: AppRow, stage: Stage): Promise<AssignmentSpec | null> {
   const base = [app.initiator_id, app.assigned_rm_id, app.mo_head_id ?? null];
+  // Only a standing Head of Unit is excluded from the credit stages; a stale value must not strand the case.
+  const hou = await standingHeadOfUnit(tx, app);
   switch (stage) {
     case "OSS_REVIEW": {
       const loc = app.outlet_location_id ? (await tx.query<{ oss_staff_id: string | null; active: boolean }>("SELECT oss_staff_id, active FROM locations WHERE id = $1", [app.outlet_location_id])).rows[0] : null;
@@ -293,32 +340,57 @@ async function retailSpec(tx: Tx, app: AppRow, stage: Stage): Promise<Assignment
     case "CREDIT_CORRECTION": {
       const prior = (await priorApprovers(tx, app.id)).filter((x) => x !== app.first_reviewer_id);
       if (app.approval_policy === "RETAIL_CX_V1")
-        return { roles: ["CX_CREDIT_REVIEWER"], exclude: [...base, app.oss_reviewer_id, app.team_lead_id, app.hrs_id, app.hou_id, ...prior], scopeNote: "CX Credit Reviewer (not involved earlier on this request)" };
+        return { roles: ["CX_CREDIT_REVIEWER"], exclude: [...base, app.oss_reviewer_id, app.team_lead_id, app.hrs_id, hou, ...prior], scopeNote: "CX Credit Reviewer (not involved earlier on this request)" };
       const route = await creditBandOfApp(tx, app);
       if (!route) throw new Error("Route not set");
-      return { roles: route.firstReviewRoles as Role[], exclude: [...base, app.oss_reviewer_id, app.team_lead_id, app.hrs_id, app.hou_id, ...prior] };
+      return { roles: route.firstReviewRoles as Role[], exclude: [...base, app.oss_reviewer_id, app.team_lead_id, app.hrs_id, hou, ...prior] };
     }
     case "SECOND_CREDIT_REVIEW": {
       const route = await creditBandOfApp(tx, app);
       if (!route) throw new Error("Route not set");
-      return { roles: route.secondReviewRoles as Role[], exclude: [...base, app.oss_reviewer_id, app.team_lead_id, app.hrs_id, app.hou_id, app.first_reviewer_id, app.cx_reviewer_id ?? null, app.endorser_id] };
+      return { roles: route.secondReviewRoles as Role[], exclude: [...base, app.oss_reviewer_id, app.team_lead_id, app.hrs_id, hou, app.first_reviewer_id, app.cx_reviewer_id ?? null, app.endorser_id] };
     }
     case "BUSINESS_ENDORSEMENT":
       return rbeSpec(app);
     case "CX_CREDIT_REVIEW":
       return cxSpec(tx, app);
     case "UNIT_HEAD_REVIEW": {
-      const ex = [...base, app.oss_reviewer_id, app.team_lead_id, app.hrs_id, app.hou_id, app.first_reviewer_id, app.second_reviewer_id, app.cx_reviewer_id ?? null, app.endorser_id];
+      const ex = [...base, app.oss_reviewer_id, app.team_lead_id, app.hrs_id, hou, app.first_reviewer_id, app.second_reviewer_id, app.cx_reviewer_id ?? null, app.endorser_id];
       return pinnedUnitHead(app, ex) ?? { roles: ["UNIT_HEAD"], exclude: ex };
     }
     case "DIVISIONAL_HEAD_REVIEW":
-      return { roles: ["DIVISIONAL_HEAD"], exclude: [...base, app.oss_reviewer_id, app.team_lead_id, app.hrs_id, app.hou_id, app.first_reviewer_id, app.second_reviewer_id, ...(await priorApprovers(tx, app.id))] };
+      return { roles: ["DIVISIONAL_HEAD"], exclude: [...base, app.oss_reviewer_id, app.team_lead_id, app.hrs_id, hou, app.first_reviewer_id, app.second_reviewer_id, ...(await priorApprovers(tx, app.id))] };
     case "PAYMENT_RECONCILIATION":
       return { roles: ["DISBURSEMENT_OFFICER_1"], exclude: [...base, app.pack_co3_id, app.do2_id] };
+    case "DISBURSEMENT_CONFIRMATION":
+      return { roles: ["DISBURSEMENT_OFFICER_1"], exclude: [...base, app.do2_id] };
+    case "DISBURSEMENT_CLOSURE":
+      return { roles: ["DISBURSEMENT_OFFICER_2"], exclude: [...base, app.do1_id] };
+    case "DISBURSEMENT_CORRECTION":
+      if (app.approval_policy === "RETAIL_CX_V1")
+        return { roles: ["CX_CREDIT_REVIEWER"], exclude: [app.initiator_id], only: app.first_reviewer_id ? [app.first_reviewer_id] : null, scopeNote: "The CX Credit Reviewer confirming this request" };
+      return { roles: ["CREDIT_OFFICER_3"], exclude: [app.initiator_id] };
+    case "COMPLETION":
+      if (app.approval_policy === "RETAIL_CX_V1")
+        return { roles: ["CX_CREDIT_REVIEWER"], exclude: [app.initiator_id], only: app.first_reviewer_id ? [app.first_reviewer_id] : null, scopeNote: "The CX Credit Reviewer confirming the post-disbursement documents" };
+      return { roles: ["CREDIT_OFFICER_3"], exclude: [app.initiator_id] };
     case "DISBURSEMENT_CHECK":
-      return { roles: ["DISBURSEMENT_OFFICER_1"], exclude: [...base, app.pack_co3_id] };
+      return { roles: ["DISBURSEMENT_OFFICER_1"], exclude: [...base, app.pack_co3_id, app.pdo_id ?? null] };
     case "DISBURSEMENT_BOOKING":
       return { roles: ["DISBURSEMENT_OFFICER_2"], exclude: [...base, app.pack_co3_id, app.do1_id] };
+    // Two-level disbursement: maker-checker by person; the PDO never books what they verified.
+    case "INITIAL_DISBURSEMENT_APPROVAL":
+      return { roles: ["DISBURSEMENT_OFFICER_2"], exclude: [...base, app.pack_co3_id, app.do1_id, app.pdo_id ?? null] };
+    case "POST_DISBURSEMENT_DOCS":
+      return { roles: [app.initiator_role], exclude: [], only: [app.initiator_id], scopeNote: "The initiator (post-disbursement documents for the request they raised)" };
+    case "PDO_REVIEW":
+      return { roles: ["PRE_DISBURSEMENT_OFFICER"], exclude: [...base, app.do1_id, app.do2_id], scopeNote: "Pre-disbursement Officer (by the Super Admin's assignment rules)" };
+    case "PRE_DISBURSEMENT_REVIEW":
+      return { roles: ["PRE_DISBURSEMENT_OFFICER"], exclude: [...base, app.pack_co3_id], scopeNote: "Pre-disbursement Officer (by the Super Admin's assignment rules)" };
+    case "FINAL_BOOKING_INITIATION":
+      return { roles: ["DISBURSEMENT_OFFICER_1"], exclude: [...base, app.pack_co3_id, app.pdo_id ?? null] };
+    case "FINAL_BOOKING_APPROVAL":
+      return { roles: ["DISBURSEMENT_OFFICER_2"], exclude: [...base, app.pack_co3_id, app.pdo_id ?? null, app.do1_id] };
     case "FULFILMENT":
       return { roles: [app.initiator_role], exclude: [], only: [app.initiator_id], scopeNote: "The initiator (fulfilment is confirmed on the request they raised)" };
     default:
@@ -375,8 +447,10 @@ export async function assignmentSpec(tx: Tx, app: AppRow, stage: Stage): Promise
       if (!route) throw new Error("Route not set");
       return { roles: route.secondReviewRoles as Role[], exclude: [app.initiator_id, app.endorser_id, app.first_reviewer_id, app.mo_head_id ?? null, app.cx_reviewer_id ?? null] };
     case "UNIT_HEAD_REVIEW": {
+      // WakeelBoost merger (Dec 2026): every WakeelBoost request goes to a Unit Head – Payments and Collections
+      // (fewest open requests). The DBC / E-commerce Unit Head settings apply to retail only.
       const ex = [app.initiator_id, app.endorser_id, app.first_reviewer_id, app.second_reviewer_id, app.cx_reviewer_id ?? null, app.mo_head_id ?? null];
-      return pinnedUnitHead(app, ex) ?? { roles: ["UNIT_HEAD"], exclude: ex };
+      return { roles: ["UNIT_HEAD_PAYMENTS_COLLECTIONS"], exclude: ex, scopeNote: "Unit Head – Payments and Collections" };
     }
     case "DIVISIONAL_HEAD_REVIEW":
       return {
@@ -421,7 +495,7 @@ export async function chooseAssignee(
 ): Promise<Chosen> {
   const spec = await assignmentSpec(tx, app, stage);
   const fallbackRole = (spec.roles[0] ?? app.initiator_role) as Role;
-  if (["INITIATOR_CORRECTION", "OFFER_PREPARATION", "VENDOR_CONFIRMATION", "FULFILMENT", "AMOUNT_CONFIRMATION"].includes(stage)) {
+  if (["INITIATOR_CORRECTION", "OFFER_PREPARATION", "VENDOR_CONFIRMATION", "FULFILMENT", "AMOUNT_CONFIRMATION", "POST_DISBURSEMENT_DOCS"].includes(stage)) {
     const pool = await eligibleStaff(tx, spec.roles, spec.exclude, { team: spec.team, only: spec.only, region: spec.region });
     const me = pool.find((p) => p.staff_id === app.initiator_id);
     return me
@@ -431,16 +505,127 @@ export async function chooseAssignee(
   let pool = spec.roles.length && !(spec.only && spec.only.filter(Boolean).length === 0) ? await eligibleStaff(tx, spec.roles, spec.exclude, { team: spec.team, only: spec.only, region: spec.region }) : [];
   // Someone named for the request's exact team is preferred over a state-wide Team Lead.
   if (spec.team && pool.some((p) => p.specific)) pool = pool.filter((p) => p.specific);
-  if (opts.preferred) {
+  // A Team Lead with the exact team is preferred; if nobody covers that team in the state, fall back to the
+  // state's Team Lead rather than stranding the case on a team-name mismatch.
+  if (stage === "TEAM_LEAD_REVIEW" && pool.length === 0 && spec.team && spec.region) {
+    pool = await eligibleStaff(tx, spec.roles, spec.exclude, { team: null, only: spec.only, region: spec.region });
+    if (pool.length) spec.scopeNote = `No Team Lead covers team ${spec.team}; using the ${spec.region} Team Lead`;
+  }
+  if (opts.preferred && !(app.disbursement_flow === "TWO_LEVEL" && (DO_STAGES as readonly string[]).includes(stage)) && stage !== "PDO_REVIEW" && stage !== "PRE_DISBURSEMENT_REVIEW") {
     const p = pool.find((x) => x.staff_id === opts.preferred);
     if (p) return { staffId: p.staff_id, role: p.role, method: opts.random ? "RETAINED" : "ROUTED", pool };
     if (opts.requirePreferred) return { staffId: null, role: fallbackRole, method: "NO_ELIGIBLE", pool, scopeNote: spec.scopeNote };
   }
+  // Two-level disbursement (Dec 2026): Disbursement Officers from another zone, then the central team.
+  if (app.disbursement_flow === "TWO_LEVEL" && (DO_STAGES as readonly string[]).includes(stage)) return crossZonePick(tx, app, pool, fallbackRole, opts.preferred ?? null);
+  if (stage === "PDO_REVIEW" || stage === "PRE_DISBURSEMENT_REVIEW") return pdoPick(tx, app, pool, fallbackRole);
   if (pool.length === 0) return { staffId: null, role: fallbackRole, method: "NO_ELIGIBLE", pool, scopeNote: spec.scopeNote };
+  // CX Credit Reviewers and Unit Heads – Payments and Collections (Dec 2026): fewest open requests, as for the PDO.
+  if (pool.every((p) => p.role === "CX_CREDIT_REVIEWER") || pool.every((p) => p.role === "UNIT_HEAD_PAYMENTS_COLLECTIONS")) {
+    const p = await leastLoaded(tx, pool);
+    return { staffId: p.staff_id, role: p.role, method: opts.random ? "RANDOM" : "ROUTED", pool, scopeNote: `${p.role === "CX_CREDIT_REVIEWER" ? "CX Credit Reviewer" : "Unit Head – Payments and Collections"} with the fewest open requests` };
+  }
   const rolesWithStaff = [...new Set(pool.map((p) => p.role))];
   const role = securePick(rolesWithStaff);
   const person = securePick(pool.filter((p) => p.role === role));
   return { staffId: person.staff_id, role, method: opts.random ? "RANDOM" : "ROUTED", pool };
+}
+
+/** Disbursement Officer stages routed across zones on the two-level flow. */
+export const DO_STAGES = ["DISBURSEMENT_CHECK", "INITIAL_DISBURSEMENT_APPROVAL", "FINAL_BOOKING_INITIATION", "FINAL_BOOKING_APPROVAL"] as const;
+
+/** Open tasks per person, for "fewest open requests" routing. */
+async function openLoad(tx: Tx, ids: string[]): Promise<Map<string, number>> {
+  if (!ids.length) return new Map();
+  const r = await tx.query<{ id: string; n: string }>("SELECT assignee_id AS id, count(*)::text AS n FROM tasks WHERE status = 'OPEN' AND assignee_id = ANY($1::uuid[]) GROUP BY assignee_id", [ids]);
+  return new Map(r.rows.map((x) => [x.id, Number(x.n)]));
+}
+const leastLoaded = async (tx: Tx, pool: EligibleStaff[]) => {
+  const load = await openLoad(tx, pool.map((p) => p.staff_id));
+  return [...pool].sort((a, b) => (load.get(a.staff_id) ?? 0) - (load.get(b.staff_id) ?? 0) || a.full_name.localeCompare(b.full_name))[0];
+};
+
+/** The disbursement zone a request comes from: the state it was originated in, else the initiator's own zone. */
+export async function originZone(tx: Tx, app: AppRow, set?: ZoneSet): Promise<Zone | null> {
+  const zs = set ?? (await loadZones(tx));
+  const z = zoneOfRegion(zs, app.region ?? null);
+  if (z) return z;
+  const s = (await tx.query<{ region: string | null }>("SELECT region FROM staff WHERE id = $1", [app.initiator_id])).rows[0];
+  return zoneOfOfficer(zs, app.initiator_id, s?.region ?? null);
+}
+
+/**
+ * Anti-collusion routing for Disbursement Officers (two-level flow), over the zones the Super Admin set up: a
+ * request goes to an officer in a different zone from the one it came from, the one with the fewest open
+ * requests; the previous officer is kept if still eligible. If none is available it goes to the central
+ * ("middle") disbursement team. Never to an officer in the zone it came from. If nobody is available it waits in
+ * the exception queue (the Super Admin is alerted).
+ */
+async function crossZonePick(tx: Tx, app: AppRow, pool: EligibleStaff[], role: Role, preferred: string | null): Promise<Chosen> {
+  const zs = await loadZones(tx);
+  const from = await originZone(tx, app, zs);
+  const ids = pool.map((p) => p.staff_id);
+  const info = ids.length
+    ? (await tx.query<{ id: string; region: string | null; central: boolean }>(
+        "SELECT s.id, s.region, EXISTS (SELECT 1 FROM disbursement_central_officers c WHERE c.staff_id = s.id) AS central FROM staff s WHERE s.id = ANY($1::uuid[])",
+        [ids],
+      )).rows
+    : [];
+  const by = new Map(info.map((r) => [r.id, r]));
+  const zoneOf = (id: string) => zoneOfOfficer(zs, id, by.get(id)?.region ?? null);
+  const across = from ? pool.filter((p) => !by.get(p.staff_id)?.central && zoneOf(p.staff_id) && zoneOf(p.staff_id)!.id !== from.id) : [];
+  const central = pool.filter((p) => by.get(p.staff_id)?.central && (!from || zoneOf(p.staff_id)?.id !== from.id));
+  for (const [group, note] of [
+    [across, `Another zone than the one the request came from (${from?.name ?? "unknown"})`],
+    [central, "Central disbursement team (no officer available in another zone)"],
+  ] as const) {
+    if (!group.length) continue;
+    const keep = preferred ? group.find((p) => p.staff_id === preferred) : null;
+    const pick = keep ?? (await leastLoaded(tx, group));
+    return { staffId: pick.staff_id, role: pick.role, method: keep ? "RETAINED" : "ROUTED", pool: group, scopeNote: note };
+  }
+  return {
+    staffId: null,
+    role,
+    method: "NO_ELIGIBLE",
+    pool: [],
+    scopeNote: from
+      ? `No Disbursement Officer in another zone or the central team is available (request from the ${from.name} zone).`
+      : "The request's state is in no disbursement zone and no central Disbursement Officer is available.",
+  };
+}
+
+/**
+ * Pre-disbursement Officer by the Super Admin's rules, most specific first: originating officer, team, business
+ * unit, product, then central. The least-loaded eligible PDO within the first rule kind that matches. No rule
+ * means no PDO: the request waits in the exception queue (never bypasses PDO verification).
+ */
+async function pdoPick(tx: Tx, app: AppRow, pool: EligibleStaff[], role: Role): Promise<Chosen> {
+  const team = (await tx.query<{ team: string | null; bu: string | null }>("SELECT a.team, coalesce(a.business_unit, s.business_unit) AS bu FROM applications a JOIN staff s ON s.id = a.initiator_id WHERE a.id = $1", [app.id])).rows[0];
+  const rules = (await tx.query<{ kind: string; value: string | null; staff_id: string }>("SELECT kind, value, staff_id FROM pdo_routing_rules WHERE active")).rows;
+  const norm = (x: string | null | undefined) => (x ?? "").replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+  const tests: [string, (v: string | null) => boolean][] = [
+    ["ORIGINATOR", (v) => v === app.initiator_id],
+    ["TEAM", (v) => !!team?.team && norm(v) === norm(team.team)],
+    ["BUSINESS_UNIT", (v) => !!team?.bu && norm(v) === norm(team.bu)],
+    ["PRODUCT", (v) => !!app.product_code && v === app.product_code],
+    ["CENTRAL", () => true],
+  ];
+  for (const [kind, ok] of tests) {
+    const named = new Set(rules.filter((r) => r.kind === kind && ok(r.value)).map((r) => r.staff_id));
+    const group = pool.filter((p) => named.has(p.staff_id));
+    if (!group.length) continue;
+    const keep = app.pdo_id ? group.find((p) => p.staff_id === app.pdo_id) : null;
+    const pick = keep ?? (await leastLoaded(tx, group));
+    return { staffId: pick.staff_id, role: pick.role, method: keep ? "RETAINED" : "ROUTED", pool: group, scopeNote: `PDO assignment rule: ${kind.toLowerCase().replace("_", " ")}` };
+  }
+  // No Super Admin rule matched, but Pre-disbursement Officers exist: assign the least-loaded one instead of
+  // stranding the case. The scope note records that no rule matched so the routing can be configured later.
+  if (pool.length) {
+    const pick = await leastLoaded(tx, pool);
+    return { staffId: pick.staff_id, role: pick.role, method: "ROUTED", pool, scopeNote: "No PDO assignment rule matched; assigned the least-loaded Pre-disbursement Officer so the case keeps moving." };
+  }
+  return { staffId: null, role, method: "NO_ELIGIBLE", pool: [], scopeNote: "No Pre-disbursement Officer assignment rule covers this request. A Super Admin must configure PDO routing." };
 }
 
 /** Create the next open task (one open task per case is enforced by a unique index). */

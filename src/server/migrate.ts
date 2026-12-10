@@ -21,6 +21,9 @@ const RENAMED_MIGRATIONS: Record<string, string> = {
   "074_ai_document_reader.sql": "069_ai_document_reader.sql",
   "075_araf_document_reader_label.sql": "070_araf_document_reader_label.sql",
   "076_document_reading_numbers.sql": "071_document_reading_numbers.sql",
+  // Offer-pack details was authored as 085 before the Dec 2026 sync brought the two-level disbursement
+  // migrations in at 084–089. It is now 090; databases that applied it under the old 085 name adopt the name.
+  "090_offer_pack_details_rework_note_and_documents.sql": "085_offer_pack_details_rework_note_and_documents.sql",
 };
 
 /** Apply SQL migrations in /migrations in lexical order, each in its own transaction. */

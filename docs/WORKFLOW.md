@@ -36,7 +36,7 @@ Any approval stage ──reject (reason)──▶ REJECTED (initiator notified)
 | BUSINESS_ENDORSEMENT | RBE chosen by RM / MO Lead / regional ANM Lead | Endorse, Reject, Return | Reject, Return |
 | FIRST_CREDIT_REVIEW | CO1 / CO2 / CO3 by route | Approve, Reject, Return | Reject, Return |
 | SECOND_CREDIT_REVIEW | Random eligible (see table) | R1: Approve/Reject/Return; R2–3: Proceed/Reject | Reject, Return |
-| UNIT_HEAD_REVIEW, DIVISIONAL_HEAD_REVIEW | Unit Head, Divisional Head | Approve, Reject, Return | Reject, Return |
+| UNIT_HEAD_REVIEW, DIVISIONAL_HEAD_REVIEW | Unit Head, Divisional Head | Approve, Reject, Return (to the initiator; resubmission re-enters credit review) | Reject, Return |
 | CREDIT_CORRECTION | Assigned first reviewer | Resubmit, Request documents from initiator | Request |
 | INITIATOR_CORRECTION | Initiator | Resubmit | — |
 | OFFER_PREPARATION | Initiator | Submit pack | — |

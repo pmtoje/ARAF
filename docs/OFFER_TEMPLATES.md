@@ -62,3 +62,36 @@ The app rejects a template that:
 - contains an unknown placeholder
 
 In production, offers are generated only from templates marked as approved.
+
+## Retail offer letters: automatic issue after final approval (Dec 2026)
+
+**Template.** Vendor Financing (Murabaha, and the Standard structure) uses the bank's Murabaha offer letter supplied by
+the business on 9 Dec 2026: `templates/offers/vendor-financing-murabaha/template.html` (letterhead images alongside),
+activated by migration 091. The bank's wording, letterhead, layout, tables, footer and signature blocks are kept; only
+the customer and facility details are `{{fields}}`. Every letter selects Noor Takaful. The bank's signatories are the
+request's Team Lead and Unit Head (names printed; they sign by hand). The witness lines are left for paper signing.
+
+**When.** Only after the final approval (the Divisional Head's, individually or in a bouquet). Generation runs after the
+approval is saved, once per facility and approved version; repeated events never create a second letter or e-mail.
+
+**Values.** From the facility record as it stood at final approval and the approved assessment: the approved amount
+(never the requested one), tenor, mark-up, selling price, instalment, fees, APR (the letter's own formula,
+APR = 2nc/L(N+1)), BVN, TIN, purpose. Figures in words are derived from the approved figures.
+
+**Checks before sending** (`offer-letter.ts`), else the letter is **held**, the issue recorded, the RM and Super Admins
+told, and nothing sent (the approval stands): the letter matches the template word for word outside its fields; no field
+is unfilled or missing; a repeated field has the same value everywhere; words match figures; selling price = cost +
+mark-up; the APR matches the formula; no value is longer than the space the template gives it.
+
+**Delivery.** E-mailed with a personal link as soon as it passes (other closing documents follow when ready), when the
+Super Admin has customer e-mails switched on. "Sent" = accepted by the e-mail provider; "delivered" only on the provider's
+signed confirmation (Resend webhook `/api/integrations/email/webhook`, secret `RESEND_WEBHOOK_SECRET`). A failed e-mail
+is recorded and the RM told. The RM or a Super Admin can resend the same letter (new link; the old link stops working).
+
+**Signing and acceptance.** The customer reads the letter and signs online; the signature and the date go only into the
+letter's own signature area, nothing else changes. The RM can also sign it on the tablet, or upload the paper-signed copy.
+Acceptance is recorded only when a valid signed copy is on record, never when the e-mail is sent.
+
+**Records.** `offer_issuances`: facility, approved version, final approval (decision, approver, time), template version,
+document version, checks, recipient, send status and times, signature time and method, signed copy, superseded by. The
+letter sent and the signed copy are separate documents on the facility. The Facility Timeline shows the status.

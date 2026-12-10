@@ -64,7 +64,7 @@ export default async function RmRouting() {
 
       <section className="card" style={{ marginBottom: "var(--space-4)" }} aria-labelledby="rr-approvers">
         <h2 id="rr-approvers">Configured Unit Heads</h2>
-        <p className="small muted" style={{ marginTop: 0 }}>Each must hold the Unit Head (credit approval) role. If one is not set, requests reaching that stage wait in the assignment exception queue; no other Unit Head is used.</p>
+        <p className="small muted" style={{ marginTop: 0 }}>Each must hold the Unit Head (credit approval) role. Automatic routing uses the configured officer only; if they are inactive or not set, the request waits in the assignment exception queue and a Super Admin can reroute it to any other eligible Unit Head.</p>
         <div className="table-wrap">
           <table className="data small">
             <thead>

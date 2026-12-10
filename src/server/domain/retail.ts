@@ -3,8 +3,9 @@
  *
  *   DRAFT → [OSS_REVIEW (Delight Officer route)] → TEAM_LEAD_REVIEW → HRS_REVIEW → [HEAD_OF_UNIT_APPROVAL]
  *     → FIRST_CREDIT_REVIEW → SECOND_CREDIT_REVIEW → UNIT_HEAD_REVIEW → DIVISIONAL_HEAD_REVIEW
- *     → OFFER_PREPARATION → CO3_PACK_REVIEW → DISBURSEMENT_CHECK → DISBURSEMENT_BOOKING (facility booked)
- *     → PAYMENT_RECONCILIATION (payment confirmed with evidence and reconciled) → COMPLETION → FULFILMENT → COMPLETED
+ *     → OFFER_PREPARATION (customer signs and returns; RM uploads the pack) → DISBURSEMENT_CHECK (DO1)
+ *     → DISBURSEMENT_BOOKING (DO2 books and records the disbursement) → FULFILMENT (RM post-disbursement docs)
+ *     → COMPLETION (credit reviewer confirms) → DISBURSEMENT_CONFIRMATION (DO1) → DISBURSEMENT_CLOSURE (DO2) → COMPLETED
  *
  * Business review routes are configured independently of credit appraisal. Every transition runs inside the
  * caller's transaction (see workflow.ts) with idempotency, row locks and lock_version.
@@ -29,7 +30,9 @@ import { PLATFORM_NAME, RETAIL_REF_PREFIX } from "../brand";
 import { TIN_RE, type ApplicantType } from "./application-data";
 import { holdsRole } from "./access";
 import { chooseAssignee, currentInitiatorScope, refreshInitiatorScope, type AppRow } from "./assignment";
-import { acceptedRevisionAfter, decideAmountProposal, proposeLowerAmount } from "./amount-proposals";
+import { acceptedRevisionAfter, amountCeiling, decideAmountProposal, proposeLowerAmount } from "./amount-proposals";
+import { checkInitiation, decideFinalBooking, decideLevelOne, initiateFinalBooking, pdoDecide, startLevelOne, submitPostDisbursement, adoptTwoLevel } from "./two-level";
+import { crmsRecordedByPdo, decidePreDisbursement, enterPreDisbursement } from "./pdo-desk";
 import { MISSING_DOCUMENT_MESSAGES, currentCleanDocuments, listDocuments } from "./documents";
 import { checkPhotos, evaluateMatrix, type MatrixItem, type PhotoCheck } from "./doc-matrix";
 import { computeAffordability, rulesSnapshot, type AffordabilityInput, type AffordabilityOutput } from "./affordability";
@@ -39,7 +42,7 @@ import { beneficiaryFor, beneficiaryProblems, type BeneficiarySnapshot } from ".
 import { listLocations, snapshotOf, type LocationRow } from "./locations";
 import { isRetailInitiatorRole, regionScopeValues, ROLE_LABELS, type Role } from "./roles";
 import { routeForAmount } from "./routing";
-import { overPlatformMax, PLATFORM_MAX_MESSAGE } from "@/lib/limits";
+import { atOrOverRetailMax, BELOW_MAX_MESSAGE, overPlatformMax, PLATFORM_MAX_MESSAGE } from "@/lib/limits";
 import { creditBandForApp, definitionForApp, pinWorkflow } from "./approval-workflows";
 import { pinRouting } from "./rm-routing";
 import { routeFor, type ResolvedRoute } from "@/lib/approval-workflow";
@@ -51,6 +54,7 @@ import { supersedeIfCleared } from "./credit-exception";
 import {
   activeCorrection,
   completeTask,
+  createCorrection,
   ensureWorkingVersion,
   assertCanEdit,
   lockApp,
@@ -316,6 +320,47 @@ async function draftConfig(q: Db, app: Pick<AppRow, "product_code" | "product_co
   return configById(q, app.product_config_id);
 }
 
+export interface OfferPackDetailsInput {
+  customerAccountNumber: string;
+  disbursementLedgerAccount: string;
+}
+
+/**
+ * The RM records the customer's account number (needed by invoice confirmation) and the disbursement ledger
+ * account before submitting the offer pack. Recorded on the request, so booking and reports read the same values.
+ */
+export async function saveOfferPackDetails(ctx: Ctx, appId: string, input: OfferPackDetailsInput) {
+  const actor = ctx.actor;
+  if (!actor) throw forbidden();
+  return withTx(async (tx) => {
+    const app = await lockApp(tx, appId);
+    if (app.initiator_id !== actor.staffId) throw forbidden("Only the initiator can record these details.");
+    if (!["OFFER_PREPARATION", "DISBURSEMENT_CORRECTION"].includes(app.stage))
+      throw gate("These details can be changed only while the offer pack is being prepared or corrected.");
+    const customerAccountNumber = String(input.customerAccountNumber ?? "").replace(/\s+/g, "");
+    const disbursementLedgerAccount = String(input.disbursementLedgerAccount ?? "").trim();
+    const errors: Record<string, string> = {};
+    if (!/^\d{10}$/.test(customerAccountNumber)) errors.customerAccountNumber = "Enter the customer's 10-digit account number.";
+    if (disbursementLedgerAccount.length < 2 || disbursementLedgerAccount.length > 120) errors.disbursementLedgerAccount = "Enter the disbursement ledger account.";
+    if (Object.keys(errors).length) throw invalid("Check the disbursement details.", errors);
+    await tx.query(
+      "UPDATE applications SET customer_account_number = $2, disbursement_ledger_account = $3, updated_at = $4 WHERE id = $1",
+      [appId, customerAccountNumber, disbursementLedgerAccount, ctx.now],
+    );
+    const ra = app.repayment_account;
+    if (ra && ra.accountNumber !== customerAccountNumber) {
+      await tx.query("UPDATE applications SET repayment_account = $2 WHERE id = $1", [appId, JSON.stringify({ ...ra, accountNumber: customerAccountNumber })]);
+    }
+    await audit(tx, ctx, {
+      action: "OFFER_PACK_DETAILS_RECORDED",
+      applicationId: appId,
+      stage: app.stage,
+      details: { customerAccountLast4: customerAccountNumber.slice(-4), disbursementLedgerAccount },
+    });
+    return { savedAt: ctx.now.toISOString() };
+  });
+}
+
 // ------------------------------------------------------------------ readiness (what blocks submission)
 
 export interface ProposalContent {
@@ -428,6 +473,7 @@ export async function retailReadiness(q: Db, appId: string, now: Date): Promise<
   // --- facility
   if (data.requestedAmountKobo === null || data.requestedAmountKobo <= 0) e.requestedAmountKobo = "Enter the requested amount.";
   else if (overPlatformMax(data.requestedAmountKobo)) e.requestedAmountKobo = PLATFORM_MAX_MESSAGE;
+  else if (atOrOverRetailMax(data.requestedAmountKobo)) e.requestedAmountKobo = BELOW_MAX_MESSAGE;
   else if (rules?.maxAmountKobo != null && data.requestedAmountKobo > rules.maxAmountKobo) e.requestedAmountKobo = `The maximum for this product is ${formatKobo(rules.maxAmountKobo)}.`;
   else if (rules?.minAmountKobo != null && data.requestedAmountKobo < rules.minAmountKobo) e.requestedAmountKobo = `The minimum for this product is ${formatKobo(rules.minAmountKobo)}.`;
   else if (cfg?.config.approvalPolicy !== "RETAIL_CX_V1") {
@@ -689,7 +735,8 @@ export async function retailRoute(tx: Tx, app: AppRow, now: Date): Promise<Resol
     amountKobo: Number(app.requested_amount_kobo),
     initiatorRole: app.initiator_role,
     headOfUnitDistinct: cfg.config.businessReview.headOfUnitStage === "DISTINCT",
-    segment: app.routing_segment === "NON_DBC" ? "NON_DBC" : app.routing_segment === "DBC" ? "DBC" : null,
+    // The single retail route applies to every RM; the Non-DBC route only serves requests pinned to it earlier.
+    segment: isCx(app) ? null : app.routing_segment === "NON_DBC" ? "NON_DBC" : app.routing_segment === "DBC" ? "DBC" : null,
   });
 }
 
@@ -777,38 +824,28 @@ export async function submitRetail(tx: Tx, ctx: Ctx, app: AppRow): Promise<Actio
   (app as { submitted_at: Date | null }).submitted_at = ctx.now;
   await tx.query("UPDATE applications SET submitted_at = $2 WHERE id = $1", [app.id, ctx.now]);
   await recordRequestLedger(tx, app, ctx.now);
-  if ((app.initiator_role === "TEAM_LEAD" || app.initiator_role === "UNIT_HEAD") && cfg.config.approvalPolicy !== "RETAIL_CX_V1")
-    throw gate("Team Leads and Unit Heads can submit only products on the CX approval policy, which routes their requests to independent reviewers.");
+  // Every retail request takes the single route (Dec 2026), which sends Team Lead and Unit Head requests
+  // to independent reviewers, so they may submit any retail product.
   // Use the initiator's current state/team so a draft created before a role move is routed correctly.
   await refreshInitiatorScope(tx, app);
   // The approval policy and the approval workflow version are pinned at first submission and kept for the life of the request.
-  // Non-DBC RMs follow the confirmed route (RBE → CX → Credit Officer by amount → E-commerce Unit Head → Divisional
-  // Head), so credit is routed by amount (the standard credit bands) whatever the product's business policy.
+  // The RM's classification (DBC / Non-DBC) is still pinned: it decides the Unit Head (regional or E-commerce).
   const routing = await pinRouting(tx, app);
-  app.approval_policy = routing.segment === "NON_DBC" ? "STANDARD" : cfg.config.approvalPolicy;
+  // Bank process flow (Dec 2026): every retail request follows one route, whatever the product or the RM's
+  // classification: Team Lead, Unit Head, one credit officer (CX Credit Reviewer), Divisional Head. Requests already
+  // submitted keep the route pinned at their submission.
+  void routing;
+  app.approval_policy = "RETAIL_CX_V1";
   await tx.query("UPDATE applications SET approval_policy = $2 WHERE id = $1", [app.id, app.approval_policy]);
   const wf = await pinWorkflow(tx, app, ctx.now);
   await audit(tx, ctx, { action: "REQUEST_SUBMITTED", actorRole: app.initiator_role, applicationId: app.id, customerId: app.customer_id, stage: "DRAFT", details: { versionId: app.current_version_id, product: app.product_code, configVersion: cfg.version, channel: app.initiator_role, approvalPolicy: app.approval_policy, workflowVersion: wf.version, workflowVersionId: wf.id } });
   const message = await routeFromSubmission(tx, ctx, app);
+  const intel = await (await import("./intelligence-review")).runAutoReview(tx, ctx, app, "SUBMITTED");
   await persistApp(tx, app, ctx.now);
-  return { applicationId: app.id, stage: app.stage, message };
+  return { applicationId: app.id, stage: app.stage, message: intel ? `${message} ${intel.message}` : message };
 }
 
 // ------------------------------------------------------------------ material change / resubmission
-
-async function invalidateRetailApprovals(tx: Tx, ctx: Ctx, app: AppRow, why: string) {
-  const r = await tx.query(
-    `UPDATE decisions SET invalidated_at=$2, invalidated_reason=$3
-      WHERE application_id=$1 AND invalidated_at IS NULL AND action IN ('RECOMMEND','ENDORSE','APPROVE','PROCEED') AND decision_kind IN ('BUSINESS_REVIEW','CREDIT')`,
-    [app.id, ctx.now, why],
-  );
-  await tx.query("UPDATE retail_assessments SET superseded_at = $2 WHERE application_id = $1 AND superseded_at IS NULL", [app.id, ctx.now]);
-  const offers = await tx.query("UPDATE documents SET superseded_at = $2 WHERE application_id = $1 AND category IN ('GENERATED_OFFER','GENERATED_OFFER_PDF','SIGNED_OFFER') AND superseded_at IS NULL RETURNING id", [app.id, ctx.now]);
-  const ex = await tx.query("UPDATE policy_exceptions SET status = 'SUPERSEDED', decision_note = coalesce(decision_note,'') || ' [superseded by material change]' WHERE application_id = $1 AND status IN ('REQUESTED','APPROVED') RETURNING id", [app.id]);
-  app.business_approved_at = null;
-  await tx.query("UPDATE applications SET business_approved_at = NULL WHERE id = $1", [app.id]);
-  await audit(tx, ctx, { action: "APPROVALS_INVALIDATED", applicationId: app.id, stage: app.stage, reason: why, details: { decisions: r.rowCount, offersSuperseded: offers.rowCount, exceptionsSuperseded: ex.rowCount } });
-}
 
 export async function retailResubmit(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow): Promise<string> {
   const corr = await activeCorrection(tx, app, "INITIATOR_CORRECTION");
@@ -824,19 +861,17 @@ export async function retailResubmit(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRo
   await completeTask(tx, ctx, task, "RESUBMIT", { material });
   await noteLatestRequestedAmount(tx, app.id, data.requestedAmountKobo);
   await audit(tx, ctx, { action: "REQUEST_RESUBMITTED", applicationId: app.id, stage: task.stage, details: { material, versionId: app.current_version_id } });
+  // Resubmission (Dec 2026): always straight back to the person who returned it, whatever changed. A major
+  // change is recorded and named on their task; it no longer restarts the approval route.
+  let changed: string[] = [];
   if (material) {
     const { materialChanges } = await import("./retail-data");
-    const changes = materialChanges(prevData, data);
-    await invalidateRetailApprovals(tx, ctx, app, `Material change on resubmission${changes.length ? `: ${changes.join(", ")}` : ""}`);
-    await resolveAllCorrections(tx, ctx, app, "SUPERSEDED_BY_MATERIAL_CHANGE");
+    changed = materialChanges(prevData, data);
     const docs = await currentCleanDocuments(tx, app.id);
     await storeAssessment(tx, ctx, app, "PRELIMINARY", cfg, rules, preliminaryInput(app.applicant_type, data, docs), app.initiator_role);
-    // Keep the current route so credit entry only resets the reviewer when the band actually changes.
-    app.first_reviewer_id = returningFirstReviewer;
-    app.second_reviewer_id = null;
-    await routeFromSubmission(tx, ctx, app, "Reassessment after material change");
-    return `Material change detected${changes.length ? ` (${changes.join(", ")})` : ""}: business and credit approvals and any offer were invalidated; the request restarts at ${stageLabel(app.stage, app.approval_policy).toLowerCase()}.`;
+    await audit(tx, ctx, { action: "MATERIAL_CHANGE_ON_RESUBMISSION", applicationId: app.id, stage: corr.from_stage, details: { changes: changed, returnedTo: corr.from_assignee_id } });
   }
+  void returningFirstReviewer;
   await resolveCorrection(tx, ctx, corr.id, "RESUBMITTED");
   app.active_correction_id = corr.parent_id;
   // Mark the returning reviewer as the request's first reviewer before choosing, so separation-of-duties
@@ -851,8 +886,8 @@ export async function retailResubmit(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRo
   const chosen = await chooseAssignee(tx, app, corr.from_stage, { preferred: corr.from_assignee_id, requirePreferred: creditReturn });
   if ((corr.from_stage === "FIRST_CREDIT_REVIEW" || corr.from_stage === "CREDIT_CORRECTION") && chosen.staffId) app.first_reviewer_id = chosen.staffId;
   if (corr.from_stage === "CX_CREDIT_REVIEW" && chosen.staffId) await setCxReviewer(tx, app, chosen.staffId);
-  await moveTo(tx, ctx, app, corr.from_stage, chosen, "Resubmitted after correction (non-material)");
-  return `Resubmitted to ${STAGE_LABELS[corr.from_stage]}.`;
+  await moveTo(tx, ctx, app, corr.from_stage, chosen, changed.length ? `Resubmitted after correction. Changed: ${changed.join(", ")}` : "Resubmitted after correction");
+  return `Resubmitted to ${STAGE_LABELS[corr.from_stage]}${changed.length ? ` (changed: ${changed.join(", ")})` : ""}.`;
 }
 
 // ------------------------------------------------------------------ dispatch for retail stages
@@ -907,8 +942,48 @@ export async function preliminaryOk(tx: Db, app: AppRow): Promise<{ ok: boolean;
   return { ok: false, message: `The preliminary assessment did not pass (${a.result.toLowerCase()}).` };
 }
 
+/** True while no (valid) credit review approval exists: the Unit Head is deciding before the CX reviewer. */
+export async function creditReviewPending(q: Db, appId: string): Promise<boolean> {
+  const r = await q.query("SELECT 1 FROM decisions WHERE application_id = $1 AND stage = 'FIRST_CREDIT_REVIEW' AND action = 'APPROVE' AND invalidated_at IS NULL LIMIT 1", [appId]);
+  return !r.rowCount;
+}
+
+/** The Unit Head's approval that the CX reviewer can send back (Unit Head approved before the CX review). */
+export async function unitHeadApprovalBeforeCredit(q: Db, appId: string): Promise<{ id: string; actor_id: string; actor_name: string } | null> {
+  if (!(await creditReviewPending(q, appId))) return null;
+  return (
+    (
+      await q.query<{ id: string; actor_id: string; actor_name: string }>(
+        `SELECT d.id, d.actor_id, s.full_name AS actor_name FROM decisions d JOIN staff s ON s.id = d.actor_id
+          WHERE d.application_id = $1 AND d.stage = 'UNIT_HEAD_REVIEW' AND d.action = 'APPROVE' AND d.invalidated_at IS NULL ORDER BY d.seq DESC LIMIT 1`,
+        [appId],
+      )
+    ).rows[0] ?? null
+  );
+}
+
+/**
+ * CX reviewer: the request has issues the Unit Head must clear. It goes back to the same Unit Head; once they
+ * approve again it comes straight back to this CX reviewer (bank process flow, Dec 2026).
+ */
+async function returnToUnitHead(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow, reason: string): Promise<string> {
+  if (task.stage !== "FIRST_CREDIT_REVIEW") throw invalid("Only the CX reviewer can return a request to the Unit Head.");
+  const uh = await unitHeadApprovalBeforeCredit(tx, app.id);
+  if (!uh) throw gate("No Unit Head approved this request before your review, so there is no Unit Head to return it to. Return it to the initiator instead.");
+  await recordDecision(tx, ctx, app, task, "RETURN_TO_UH", reason);
+  await tx.query("UPDATE decisions SET invalidated_at = $2, invalidated_reason = $3 WHERE id = $1", [uh.id, ctx.now, "Returned to the Unit Head by the CX reviewer"]);
+  await completeTask(tx, ctx, task, "RETURN_TO_UH");
+  await audit(tx, ctx, { action: "RETURNED_TO_UNIT_HEAD", actorRole: task.assignee_role, applicationId: app.id, stage: task.stage, reason, details: { unitHeadId: uh.actor_id } });
+  const chosen = await chooseAssignee(tx, app, "UNIT_HEAD_REVIEW", { preferred: uh.actor_id });
+  await moveTo(tx, ctx, app, "UNIT_HEAD_REVIEW", chosen, `Returned by the CX reviewer: ${reason}`);
+  return `Returned to ${chosen.staffId === uh.actor_id ? uh.actor_name : "the Unit Head"}. Once they clear it, it comes straight back to you.`;
+}
+
 export async function retailDispatch(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRow, input: TaskActionInput, reason: string | null): Promise<string | null> {
   const a = input.action;
+  if (a === "RETURN_TO_UH") return returnToUnitHead(tx, ctx, app, task, reason ?? "");
+  // Unit Head before the CX reviewer: there is no credit reviewer to return to yet, so a return goes to the RM.
+  if (task.stage === "UNIT_HEAD_REVIEW" && a === "RETURN" && (await creditReviewPending(tx, app.id))) return returnToInitiator(tx, ctx, app, task, reason!);
   if (a === "PROPOSE_AMOUNT") return proposeLowerAmount(tx, ctx, app, task, input.proposedAmountKobo, reason ?? "");
   if (a === "ACCEPT_AMOUNT" || a === "DECLINE_AMOUNT") return decideAmountProposal(tx, ctx, app, task, a === "ACCEPT_AMOUNT", reason);
   switch (task.stage) {
@@ -1013,12 +1088,20 @@ export async function retailDispatch(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRo
       const seq = structureRules(rules, app.financing_structure)?.contractSequence ?? [];
       const missing = await missingRequired(tx, app);
       if (missing.length) throw gate(`The offer and contract pack is incomplete. Missing: ${missing.join(", ")}.`);
+      if (!(app.customer_account_number ?? "").trim()) throw gate("Enter the customer's account number before submitting the offer pack.");
+      if (!(app.disbursement_ledger_account ?? "").trim()) throw gate("Enter the disbursement ledger account before submitting the offer pack.");
       if (seq.length && !input.contractStepsConfirmed) throw gate(`Confirm the contractual steps were completed in order: ${seq.join(" → ")}.`);
       await recordDecision(tx, ctx, app, task, "SUBMIT_PACK", reason);
       await completeTask(tx, ctx, task, "SUBMIT_PACK", { contractSequence: seq, contractStepsConfirmed: !!input.contractStepsConfirmed });
       if (app.active_correction_id) {
         await resolveCorrection(tx, ctx, app.active_correction_id, "RESUBMITTED");
         app.active_correction_id = null;
+      }
+      // Two-level disbursement: the Pre-disbursement Officer reviews the pack (no Credit Officer 3 step).
+      await adoptTwoLevel(tx, app);
+      if (app.disbursement_flow === "TWO_LEVEL") {
+        await enterPreDisbursement(tx, ctx, app);
+        return "Offer and contract pack submitted to the Pre-disbursement Officer.";
       }
       let co3: string | null = app.pack_co3_id;
       if (!co3) for (const id of [app.first_reviewer_id, app.second_reviewer_id]) if (id && (await holdsRole(tx, id, "CREDIT_OFFICER_3"))) co3 = id;
@@ -1029,12 +1112,27 @@ export async function retailDispatch(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRo
     }
     case "DISBURSEMENT_CHECK": {
       if (a === "RETURN") return returnToInitiator(tx, ctx, app, task, reason!);
+      if (a === "SEND_FOR_CORRECTION") {
+        // Keep the same request. The credit reviewer who owns the disbursement confirmation reviews it,
+        // then it comes back to the same Disbursement Officer 1. Never re-enter as a new request.
+        await createCorrection(tx, ctx, app, task, "DISBURSEMENT_CORRECTION", reason!, null);
+        await recordDecision(tx, ctx, app, task, a, reason);
+        await completeTask(tx, ctx, task, a);
+        const chosen = await chooseAssignee(tx, app, "DISBURSEMENT_CORRECTION", { preferred: app.first_reviewer_id });
+        if (chosen.staffId) app.first_reviewer_id = chosen.staffId;
+        await moveTo(tx, ctx, app, "DISBURSEMENT_CORRECTION", chosen, reason ?? undefined);
+        return "Sent for correction to the credit reviewer. It returns to Disbursement Officer 1 afterwards.";
+      }
       if (a !== "OKAY") return null;
       const ben = await beneficiaryRevalidation(tx, app, ctx.now);
       if (ben.length) throw gate(`Beneficiary revalidation required before disbursement: ${ben.join(" ")} Return the request to the initiator to update the beneficiary (this triggers re-approval).`);
       const crms = (await currentCleanDocuments(tx, app.id)).filter((d) => d.category === "CRMS_EVIDENCE");
-      if (!crms.length) throw gate("Upload the CRMS evidence before confirming the pre-disbursement checks.");
-      if (!input.crmsLogged) throw gate('Confirm "Logged CRMS" (officer attestation) before selecting Okay.');
+      // Two-level: the Pre-disbursement Officer has already logged CRMS; Disbursement Officer 1 does not attest it again.
+      const crmsByPdo = app.disbursement_flow === "TWO_LEVEL" && (await crmsRecordedByPdo(tx, app.id));
+      if (!crmsByPdo) {
+        if (!crms.length) throw gate("Upload the CRMS evidence before confirming the pre-disbursement checks.");
+        if (!input.crmsLogged) throw gate('Confirm "Logged CRMS" (officer attestation) before selecting Okay.');
+      }
       {
         const { cfg: c2 } = await currentConfigFor(tx, app, ctx.now);
         const eff = (await effectiveConfig(tx, app.product_code!, ctx.now)) ?? c2;
@@ -1043,8 +1141,11 @@ export async function retailDispatch(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRo
         const blockers = await disbursementBlockers(tx, app);
         if (blockers.length) throw gate(`Not ready for disbursement. ${blockers.join(" ")}`);
       }
+      // Two-level flow: Okay is "Initiate initial disbursement"; the Core Banking details are checked before any change.
+      const init = app.disbursement_flow === "TWO_LEVEL" ? await checkInitiation(tx, app, input) : null;
       await recordDecision(tx, ctx, app, task, a, reason);
-      await completeTask(tx, ctx, task, a, { crmsLogged: true, crmsSource: "OFFICER_ATTESTATION_WITH_EVIDENCE", crmsEvidence: crms.map((d) => ({ id: d.id, version: d.version_no })), attestedAt: ctx.now.toISOString() });
+      await completeTask(tx, ctx, task, a, { crmsLogged: true, crmsSource: crmsByPdo ? "PRE_DISBURSEMENT_OFFICER" : "OFFICER_ATTESTATION_WITH_EVIDENCE", crmsEvidence: crms.map((d) => ({ id: d.id, version: d.version_no })), attestedAt: ctx.now.toISOString() });
+      if (init) return startLevelOne(tx, ctx, app, init);
       const chosen = await chooseAssignee(tx, app, "DISBURSEMENT_BOOKING", { preferred: app.do2_id });
       app.do2_id = chosen.staffId;
       await moveTo(tx, ctx, app, "DISBURSEMENT_BOOKING", chosen);
@@ -1053,8 +1154,38 @@ export async function retailDispatch(tx: Tx, ctx: Ctx, app: AppRow, task: TaskRo
     case "DISBURSEMENT_BOOKING":
       if (a === "REJECT") return null; // shared decline handling
       return bookFacility(tx, ctx, app, task, input);
+    case "DISBURSEMENT_CONFIRMATION": {
+      await recordDecision(tx, ctx, app, task, a, reason);
+      await completeTask(tx, ctx, task, a);
+      const chosen = await chooseAssignee(tx, app, "DISBURSEMENT_CLOSURE", { preferred: app.do2_id });
+      app.do2_id = chosen.staffId;
+      await moveTo(tx, ctx, app, "DISBURSEMENT_CLOSURE", chosen);
+      return "Disbursement confirmed by Disbursement Officer 1. Sent to Disbursement Officer 2 for closure.";
+    }
+    case "DISBURSEMENT_CLOSURE": {
+      await recordDecision(tx, ctx, app, task, a, reason);
+      await completeTask(tx, ctx, task, a);
+      await tx.query("UPDATE applications SET completed_at = $2, repayment_prompts_active_at = $2 WHERE id = $1", [app.id, ctx.now]);
+      await tx.query("UPDATE facilities SET fulfilment_status = CASE WHEN fulfilment_status = 'NOT_APPLICABLE' THEN fulfilment_status ELSE 'COMPLETED' END WHERE application_id = $1", [app.id]);
+      await audit(tx, ctx, { action: "DISBURSEMENT_CLOSED", applicationId: app.id, stage: task.stage, details: { closedBy: ctx.actor!.staffId } });
+      await moveTo(tx, ctx, app, "COMPLETED", null);
+      return "Disbursement closed. The process is complete.";
+    }
     case "PAYMENT_RECONCILIATION":
       return reconcilePayment(tx, ctx, app, task, input);
+    // Two-level disbursement (Dec 2026)
+    case "INITIAL_DISBURSEMENT_APPROVAL":
+      return decideLevelOne(tx, ctx, app, task, input, reason);
+    case "POST_DISBURSEMENT_DOCS":
+      return submitPostDisbursement(tx, ctx, app, task, input, reason);
+    case "PDO_REVIEW":
+      return pdoDecide(tx, ctx, app, task, input, reason);
+    case "PRE_DISBURSEMENT_REVIEW":
+      return decidePreDisbursement(tx, ctx, app, task, a, reason);
+    case "FINAL_BOOKING_INITIATION":
+      return initiateFinalBooking(tx, ctx, app, task, input, reason);
+    case "FINAL_BOOKING_APPROVAL":
+      return decideFinalBooking(tx, ctx, app, task, input, reason);
     case "FULFILMENT":
       return completeFulfilment(tx, ctx, app, task);
     default:
@@ -1100,6 +1231,10 @@ export async function recordFinalAssessment(ctx: Ctx, appId: string, f: FinalAss
     if (f.principalKobo !== null && data.requestedAmountKobo !== null && f.principalKobo > data.requestedAmountKobo) {
       throw invalid("Check the assessment inputs.", { principalKobo: `The principal cannot exceed the requested amount (${formatKobo(data.requestedAmountKobo)}). Return the request to change the amount.` });
     }
+    // A lower amount the Unit Head proposed before this review, accepted by the RM, caps the principal.
+    const ceiling = await amountCeiling(tx, app);
+    if (f.principalKobo !== null && f.principalKobo > ceiling)
+      throw invalid("Check the assessment inputs.", { principalKobo: `The Unit Head's proposed amount of ${formatKobo(ceiling)} was accepted by the RM. The principal cannot be higher.` });
     if (f.principalKobo && app.route) {
       try {
         if ((await creditBandForApp(tx, app, f.principalKobo)).route !== app.route) throw invalid("Check the assessment inputs.", { principalKobo: "This principal falls in a different credit route. Return the request to the initiator to amend the amount." });

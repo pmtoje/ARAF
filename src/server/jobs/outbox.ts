@@ -1,3 +1,4 @@
+import { onOutboxResult } from "../domain/offer-issuance";
 import { db, withTx } from "../db";
 import { systemCtx } from "../context";
 import { audit } from "../audit";
@@ -62,6 +63,7 @@ export async function processOutbox(now = new Date(), limit = 20): Promise<{ sen
           [m.id, now, res.messageId],
         );
         await audit(tx, ctx, { action: "EMAIL_SENT", applicationId: m.application_id, details: { outboxId: m.id, kind: m.kind, to: m.to_addresses.length, cc: m.cc_addresses.length, attachments: attachments.length } });
+        await onOutboxResult(tx, m.id, "SENT", now);
       });
       sent++;
     } catch (err) {
@@ -75,6 +77,7 @@ export async function processOutbox(now = new Date(), limit = 20): Promise<{ sen
           new Date(now.getTime() + backoffMs(attempts)),
           String((err as Error)?.message ?? err).slice(0, 500),
         ]);
+        if (dead) await onOutboxResult(tx, m.id, "DEAD", now, String((err as Error)?.message ?? err).slice(0, 200));
         await audit(tx, ctx, {
           action: dead ? "EMAIL_DEAD" : "EMAIL_FAILED",
           outcome: "FAILURE",

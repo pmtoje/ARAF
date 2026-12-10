@@ -45,7 +45,9 @@ A COMPLETED application keeps its facility ACTIVE until repayments settle it and
 - records a new preliminary assessment;
 - restarts at the first business review stage.
 
-Non-material corrections go back to the stage (and person) that asked.
+Non-material corrections go back to the stage (and person) that asked, except a return from the Unit Head or
+Divisional Head: that goes to the initiator, and the reworked case resumes at the Team Lead and then the credit
+reviewer rather than jumping straight back to the final approver.
 
 ### CX approval policy (`RETAIL_CX_V1`)
 

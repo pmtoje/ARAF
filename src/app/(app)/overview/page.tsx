@@ -6,6 +6,7 @@ import { requireUser } from "../../_lib/auth";
 import { db } from "@/server/db";
 import { initiatorFigures, myDrafts, myPipeline, myReturned, myStageTimes, PERIOD_LABEL, type HomePeriod } from "@/server/domain/home";
 import { actionQueue } from "@/server/domain/views";
+import { icQueue } from "@/server/domain/invoice-confirmation";
 import { PRIORITY_ORDER, priorityClassifier } from "@/server/domain/queue-priority";
 import { isInitiatorRole } from "@/server/domain/roles";
 import { insuranceInstruction } from "@/server/domain/insurance";
@@ -65,6 +66,8 @@ export default async function Overview({ searchParams }: { searchParams: Promise
       ).filter((x): x is NonNullable<typeof x> => !!x)
     : [];
   const next = ranked[0] ?? null;
+  const icOfficer = roles.includes("INVOICE_CONFIRMATION_OFFICER");
+  const icPending = icOfficer ? await icQueue(db, session.staffId, roles.includes("SUPER_ADMIN"), ["PENDING"]) : [];
   const waiting = (r: (typeof ranked)[number]) => formatDuration(now.getTime() - new Date(r.assigned_at).getTime());
   const flag = (r: (typeof ranked)[number]) =>
     r.p === "OVERDUE" ? <span className="badge badge-red">Overdue</span> : r.p === "URGENT" ? <span className="badge badge-warn">Needs attention</span> : r.p === "RETURNED" ? <span className="badge badge-yellow">Returned</span> : r.p === "NEW" ? <span className="badge badge-blue">New</span> : null;
@@ -158,6 +161,39 @@ export default async function Overview({ searchParams }: { searchParams: Promise
           </li>
         </ul>
       </section>
+
+      {icOfficer && (
+        <section className="card" aria-labelledby="h-ic" style={{ marginBottom: "var(--space-4)" }}>
+          <div className="card-head">
+            <h2 id="h-ic">Invoice confirmations waiting for you</h2>
+            <Link className="small" href="/invoice-confirmation">
+              Open the queue
+            </Link>
+          </div>
+          {icPending.length ? (
+            <ul className="home-list">
+              {icPending.map((r) => (
+                <li key={r.id}>
+                  <Link href={`/invoice-confirmation/${r.id}`} className="home-row">
+                    <span className="home-main">
+                      <strong>{r.customer_name ?? r.ref}</strong>
+                      <span className="small muted">
+                        {r.ref} · {r.product_label ?? "WakeelBoost"} · {r.invoice_filename}
+                        {r.assigned_at ? ` · waiting ${formatDuration(now.getTime() - new Date(r.assigned_at).getTime())}` : ""}
+                      </span>
+                    </span>
+                    <ArrowRight className="icon" aria-hidden="true" />
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="muted" style={{ margin: 0 }}>
+              No pending invoice confirmations.
+            </p>
+          )}
+        </section>
+      )}
 
       {figures ? (
         <TileRow label={`Your financing, ${PERIOD_LABEL[period].toLowerCase()}`}>

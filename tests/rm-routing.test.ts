@@ -24,7 +24,6 @@ let admin: Awaited<ReturnType<typeof ctxFor>>;
 beforeEach(async () => {
   await resetDb();
   admin = await ctxFor(ADMIN);
-  await addStaff("cx.one@altbank.ng", "Ada CX-Reviewer", "CX_CREDIT_REVIEWER");
   await addStaff("ecom.uh@altbank.ng", "Efe E-commerce", "UNIT_HEAD");
   await addStaff("dbc.sw@altbank.ng", "Seyi South-West", "UNIT_HEAD");
   await addStaff("dbc.north@altbank.ng", "Musa North", "UNIT_HEAD");
@@ -81,7 +80,8 @@ describe("Non-DBC route: RM → RBE → CX → Credit Officer → E-commerce Uni
     await approveFirstReview(id);
     await act(id, "APPROVE"); // concurrence (route 1)
     t = await openTaskOf(id);
-    expect([t.stage, t.email]).toEqual(["UNIT_HEAD_REVIEW", "ecom.uh@altbank.ng"]);
+    // Unit Head split (Dec 2026): WakeelBoost goes to the Unit Head – Payments and Collections, not the E-commerce Unit Head.
+    expect([t.stage, t.email]).toEqual(["UNIT_HEAD_REVIEW", "uh.pc@altbank.ng"]);
     await act(id, "APPROVE");
     expect((await openTaskOf(id)).stage).toBe("DIVISIONAL_HEAD_REVIEW");
     await act(id, "APPROVE");
@@ -123,7 +123,24 @@ describe("Non-DBC route: RM → RBE → CX → Credit Officer → E-commerce Uni
     expect((await app(id)).cx_reviewer_id).toBe(await sid(returner));
   });
 
-  it("without a configured E-commerce Unit Head the stage waits for the Super Admin; no other Unit Head is used", async () => {
+  it("a late return goes straight back to the Unit Head who returned it; earlier recommendations stay valid", async () => {
+    await nonDbc("rm.ade@altbank.ng");
+    await ecom();
+    const id = await createSubmittedCase({ initiator: "RM", amountKobo: N(1_000_000) });
+    await act(id, "ENDORSE", { reason: "RBE review complete." });
+    await act(id, "RECOMMEND", RECOMMEND);
+    await approveFirstReview(id);
+    await act(id, "APPROVE"); // second credit review (route 1)
+    expect((await openTaskOf(id)).stage).toBe("UNIT_HEAD_REVIEW");
+    await act(id, "RETURN", { reason: "Correct the beneficiary account." });
+    await act(id, "RESUBMIT");
+    expect((await openTaskOf(id)).stage).toBe("UNIT_HEAD_REVIEW");
+    const dec = (await db.query("SELECT stage, action, invalidated_at FROM decisions WHERE application_id = $1 ORDER BY seq", [id])).rows;
+    expect(dec.every((d) => d.invalidated_at === null)).toBe(true);
+  });
+
+  it("without a Payments and Collections Unit Head the WakeelBoost stage waits for the Super Admin; no other Unit Head is used", async () => {
+    await db.query("UPDATE role_assignments SET active = false WHERE role = 'UNIT_HEAD_PAYMENTS_COLLECTIONS'");
     await nonDbc("rm.ade@altbank.ng");
     const id = await createSubmittedCase({ initiator: "RM", amountKobo: N(1_000_000) });
     await act(id, "ENDORSE", { reason: "RBE review complete." });
@@ -140,29 +157,24 @@ describe("Non-DBC route: RM → RBE → CX → Credit Officer → E-commerce Uni
     await expect(createSubmittedCase({ initiator: "RM", amountKobo: N(1_000_000) })).rejects.toThrow(/Regional Business Executive/);
   });
 
-  it("retail (Vendor Financing): RBE → CX → Credit Officer by amount, whatever the product's business policy", async () => {
-    await applyConfig("VENDOR_FINANCING", syntheticConfig("VENDOR_FINANCING", (c) => (c.approvalPolicy = "RETAIL_CX_V1")));
+  it("retail (Vendor Financing): a Non-DBC RM's request takes the single retail route, with no RBE stage", async () => {
+    await applyConfig("VENDOR_FINANCING", syntheticConfig("VENDOR_FINANCING", (c) => (c.approvalPolicy = "STANDARD")));
     await nonDbc("rm.bola@altbank.ng", "rbe.lagos@altbank.ng");
     await ecom();
     const id = await createRetailCase({ channel: "RM", product: "VENDOR_FINANCING", profile: "BUSINESS_OWNER", amountKobo: N(2_000_000), tenorMonths: 12, incomeBasisKobo: N(10_000_000), proposedMonthlyKobo: N(200_000) });
-    let t = await openTaskOf(id);
-    expect([t.stage, t.email]).toEqual(["BUSINESS_ENDORSEMENT", "rbe.lagos@altbank.ng"]);
-    await act(id, "ENDORSE", { reason: "RBE review complete." });
-    t = await openTaskOf(id);
-    expect([t.stage, t.email]).toEqual(["CX_CREDIT_REVIEW", "cx.one@altbank.ng"]);
-    await act(id, "RECOMMEND", RECOMMEND);
-    t = await openTaskOf(id);
-    expect([t.stage, t.assignee_role]).toEqual(["FIRST_CREDIT_REVIEW", "CREDIT_OFFICER_1"]);
-    expect((await app(id)).approval_policy).toBe("STANDARD");
+    expect((await app(id)).approval_policy).toBe("RETAIL_CX_V1");
+    expect((await openTaskOf(id)).stage).toBe("TEAM_LEAD_REVIEW");
+    await act(id, "RECOMMEND", { ...RECOMMEND, visitComments: "Management visit completed; business operating as described.", rmPhotoConfirmed: true });
+    expect((await openTaskOf(id)).stage).toBe("UNIT_HEAD_REVIEW");
+    await act(id, "APPROVE");
+    const t = await openTaskOf(id);
+    expect([t.stage, t.email]).toEqual(["FIRST_CREDIT_REVIEW", "cx.one@altbank.ng"]);
     await recordFinal(id);
-    await act(id, "APPROVE");
-    await act(id, "APPROVE");
-    t = await openTaskOf(id);
-    expect([t.stage, t.email]).toEqual(["UNIT_HEAD_REVIEW", "ecom.uh@altbank.ng"]);
-    await act(id, "APPROVE");
+    await act(id, "APPROVE", { reason: "CX review: eligibility, documents and DSR verified." });
+    expect((await openTaskOf(id)).stage).toBe("DIVISIONAL_HEAD_REVIEW");
     await act(id, "APPROVE");
     expect((await openTaskOf(id)).stage).toBe("OFFER_PREPARATION");
-    expect(await stages(id)).not.toContain("TEAM_LEAD_REVIEW");
+    expect(await stages(id)).toEqual(["TEAM_LEAD_REVIEW", "UNIT_HEAD_REVIEW", "FIRST_CREDIT_REVIEW", "DIVISIONAL_HEAD_REVIEW", "OFFER_PREPARATION"]);
   });
 });
 
@@ -182,7 +194,9 @@ describe("DBC route: existing stage order, regional Unit Head", () => {
       await approveFirstReview(id);
       await act(id, "APPROVE");
       const t = await openTaskOf(id);
-      expect([t.stage, t.email]).toEqual(["UNIT_HEAD_REVIEW", uh]);
+      // The DBC regional Unit Head is for retail; WakeelBoost goes to the Unit Head – Payments and Collections.
+      expect([t.stage, t.email]).toEqual(["UNIT_HEAD_REVIEW", "uh.pc@altbank.ng"]);
+      void uh;
       expect(await stages(id)).not.toContain("CX_CREDIT_REVIEW");
     }
   });

@@ -10,7 +10,7 @@ import { act, ctxFor, makePdf, openTaskOf } from "@/server/demo/scenario";
 import { applyConfig, createRetailCase, driveBusinessReview, driveCredit, syntheticConfig } from "@/server/demo/retail-scenario";
 import { generateOffer } from "@/server/domain/offer";
 import { uploadDocument } from "@/server/domain/documents";
-import { CONFIRMATION_CODES, checklistStatus, missingRequired, setClosingConfirmation } from "@/server/domain/closing-checklist";
+import { CONFIRMATION_CODES, VENDOR_FINANCING_CHECKLIST, checklistStatus, isConfirmation, missingRequired, setClosingConfirmation } from "@/server/domain/closing-checklist";
 import { effectiveConfig } from "@/server/domain/products";
 import { outstandingDocsReport } from "@/server/domain/outstanding-docs";
 
@@ -59,7 +59,8 @@ describe("closing-pack confirmations", () => {
     const t = await openTaskOf(id);
     const ctx = await ctxFor(t.email!);
     await generateOffer(ctx, id);
-    for (const c of ["SIGNED_OFFER", "KYC", "PRE_DISBURSEMENT", "GSI_FORM", "REMITA_MANDATE", "UNDATED_CHEQUES", "KAFALA_BOND", "DOMICILIATION_UNDERTAKING", "INSURANCE_SIGNED"]) {
+    const requiredDocs = VENDOR_FINANCING_CHECKLIST.filter((i) => i.required && !isConfirmation(i.code) && i.code !== "GENERATED_OFFER").map((i) => i.code);
+    for (const c of [...requiredDocs, "REMITA_MANDATE"]) {
       await uploadDocument(ctx, { applicationId: id, category: c, filename: `${c}.pdf`, data: makePdf(c) });
     }
     await expect(act(id, "SUBMIT_PACK", { contractStepsConfirmed: true })).rejects.toThrow(/RM pledge to monitor/);

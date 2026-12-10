@@ -17,6 +17,8 @@ import { forbidden, invalid, notFound } from "../errors";
 import { holdsRole } from "./access";
 import { storeGeneratedDocument, CATEGORY_LABEL } from "./documents";
 import { pdfSafe } from "./closing-pdfs";
+import { SIGN_CUSTOMER } from "./offer-letter";
+import { lagosDate } from "../time";
 
 /** Prepared document → the signed category it satisfies. */
 export const SIGNABLE: Record<string, string> = {
@@ -45,7 +47,7 @@ export interface SignInput {
 }
 
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-function decodeSignature(dataUrl: string): Buffer {
+export function decodeSignature(dataUrl: string): Buffer {
   const m = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl ?? "");
   if (!m) throw invalid("The signature could not be read. Ask the signatory to sign again.");
   const buf = Buffer.from(m[1], "base64");
@@ -219,6 +221,21 @@ export async function signDocumentOnDevice(ctx: Ctx, i: SignInput, device: strin
     if (src.scan_status !== "CLEAN") throw invalid("This document is not available to sign.");
     const data = await objectStore().get(src.storage_key);
     const rm = (await tx.query<{ full_name: string }>("SELECT full_name FROM staff WHERE id = $1", [actor.staffId])).rows[0];
+    // An offer letter with its own signature area is signed in place: the customer's signature and the date go into
+    // that area and nothing else in the letter changes (Dec 2026). Other documents keep the signed-PDF record.
+    const customer = i.signatories.find((x) => x.role === "Customer");
+    // The bank's letter has a signature area for the customer only: sign in place when the customer is the only
+    // signatory; with others (e.g. a guarantor) keep the signed PDF with its signature record page.
+    const inPlace = target === "SIGNED_OFFER" && src.mime_type === "text/html" && !!customer && i.signatories.length === 1 && data.toString("utf8").includes(SIGN_CUSTOMER);
+    if (inPlace) {
+      const today = lagosDate(ctx.now);
+      const [y, m, d] = today.split("-");
+      const { storeSignedLetter, recordSigned } = await import("./offer-issuance");
+      const doc = await storeSignedLetter(tx, ctx, app, data.toString("utf8"), customer!.signaturePng, `${d}/${m}/${y}`, { signedOnDevice: "true", sourceDocumentId: src.id, sourceVersion: String(src.version_no), consentAt: ctx.now.toISOString(), idCheck: `${i.idType} ending ${i.idLast4.toUpperCase()}`, method: "DIGITAL" }, task.assignee_role);
+      await recordSigned(tx, ctx, app.id, doc.id, "DIGITAL", today);
+      await audit(tx, ctx, { action: "DOCUMENT_SIGNED_ON_DEVICE", actorRole: task.assignee_role, applicationId: app.id, stage: app.stage, documentId: doc.id, documentVersion: doc.version, details: { signedCategory: target, sourceDocumentId: src.id, sourceVersion: src.version_no, sourceSha256: sha256Hex(data), inPlace: true, signatories: signatories.map((s) => ({ name: s.name, role: s.role, signatureSha256: sha256Hex(s.png) })), idCheck: { type: i.idType, last4: i.idLast4.toUpperCase(), verifiedBy: actor.staffId }, device: device?.slice(0, 200) ?? null } });
+      return { documentId: doc.id, category: target };
+    }
     const pdf = await buildSignedPdf({
       source: { data, mime: src.mime_type, filename: src.filename, id: src.id, version: src.version_no },
       ref: app.ref,
@@ -269,6 +286,10 @@ export async function signDocumentOnDevice(ctx: Ctx, i: SignInput, device: strin
         device: device?.slice(0, 200) ?? null,
       },
     });
+    if (target === "SIGNED_OFFER") {
+      const { recordSigned } = await import("./offer-issuance");
+      await recordSigned(tx, ctx, app.id, stored.id, "DIGITAL", lagosDate(ctx.now));
+    }
     return { documentId: stored.id, category: target };
   });
 }

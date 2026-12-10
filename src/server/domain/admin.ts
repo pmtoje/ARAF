@@ -152,6 +152,48 @@ async function grantRoleInTx(tx: Tx, ctx: Ctx, p: { staffId: string; role: strin
   await audit(tx, ctx, { action: "ROLE_GRANTED", actorRole: "SUPER_ADMIN", details: { staffId: p.staffId, role: p.role, region, regions, team } });
   // A role move must follow through to this person's in-flight requests that are awaiting a state-scoped review.
   await rerouteOpenTasksForInitiator(tx, ctx, p.staffId, p.role);
+  if (p.role === "UNIT_HEAD_PAYMENTS_COLLECTIONS") await moveWakeelUnitHeadReviews(tx, ctx);
+}
+
+/**
+ * WakeelBoost merger (Dec 2026): WakeelBoost requests waiting at the Unit Head step with someone who is not a
+ * Unit Head – Payments and Collections (or with nobody) move to the Payments and Collections Unit Head with the
+ * fewest open requests. Runs whenever that role is granted, so requests waiting at go-live move with the first grant.
+ */
+export async function moveWakeelUnitHeadReviews(tx: Tx, ctx: Ctx): Promise<number> {
+  const waiting = (
+    await tx.query<{ id: string; application_id: string }>(
+      `SELECT t.id, t.application_id FROM tasks t JOIN applications a ON a.id = t.application_id
+        WHERE t.status = 'OPEN' AND t.stage = 'UNIT_HEAD_REVIEW' AND a.workflow = 'WAKEELBOOST'
+          AND (t.assignee_id IS NULL OR t.assignee_role <> 'UNIT_HEAD_PAYMENTS_COLLECTIONS') ORDER BY t.entered_at`,
+    )
+  ).rows;
+  let n = 0;
+  for (const w of waiting) {
+    const app = (await tx.query<AppRow>("SELECT * FROM applications WHERE id = $1 FOR UPDATE", [w.application_id])).rows[0];
+    const task = (await tx.query("SELECT * FROM tasks WHERE id = $1 FOR UPDATE", [w.id])).rows[0];
+    if (!app || !task || task.status !== "OPEN") continue;
+    const chosen = await chooseAssignee(tx, app, "UNIT_HEAD_REVIEW");
+    if (!chosen.staffId) continue;
+    await tx.query("UPDATE tasks SET assignee_id = $2, assignee_role = $3, assigned_at = $4 WHERE id = $1", [task.id, chosen.staffId, chosen.role, ctx.now]);
+    await tx.query(
+      `INSERT INTO assignment_changes (task_id, from_staff_id, to_staff_id, method, eligible_pool, changed_by, changed_at) VALUES ($1,$2,$3,'ROLE_SPLIT',$4,$5,$6)`,
+      [task.id, task.assignee_id, chosen.staffId, JSON.stringify(chosen.pool.map((x) => ({ id: x.staff_id, role: x.role }))), ctx.actor?.staffId ?? null, ctx.now],
+    );
+    await audit(tx, ctx, {
+      action: "TASK_REASSIGNED",
+      actorRole: "SUPER_ADMIN",
+      applicationId: app.id,
+      stage: "UNIT_HEAD_REVIEW",
+      reason: "WakeelBoost requests now go to the Unit Head – Payments and Collections.",
+      assignmentFrom: task.assignee_id,
+      assignmentTo: chosen.staffId,
+      details: { taskId: task.id, method: "ROLE_SPLIT" },
+    });
+    await notifyAssignment(tx, ctx, app, task.id, "UNIT_HEAD_REVIEW", chosen.staffId, `:role-split:${ctx.now.getTime()}`);
+    n++;
+  }
+  return n;
 }
 
 // ------------------------------------------------------------------ Team Lead coverage
@@ -392,7 +434,12 @@ async function eligibleForTaskMatching(taskId: string, specFor: (tx: Tx, app: Ap
     const app = (await tx.query<AppRow>("SELECT * FROM applications WHERE id = $1", [t.application_id])).rows[0];
     const spec = await specFor(tx, app, t.stage as Stage);
     if (spec.only && spec.only.filter(Boolean).length === 0) return [];
-    return eligibleStaff(tx, spec.roles, spec.exclude, { team: spec.team, only: spec.only, region: spec.region });
+    const pool = await eligibleStaff(tx, spec.roles, spec.exclude, { team: spec.team, only: spec.only, region: spec.region });
+    // No Team Lead for the exact team: offer the state's Team Leads so a team-name mismatch does not block a reroute.
+    if (pool.length === 0 && t.stage === "TEAM_LEAD_REVIEW" && spec.team && spec.region) {
+      return eligibleStaff(tx, spec.roles, spec.exclude, { team: null, only: spec.only, region: spec.region });
+    }
+    return pool;
   });
 }
 
@@ -411,7 +458,11 @@ const REROUTE_CREDIT_ROLES: readonly Role[] = ["CREDIT_OFFICER_1", "CREDIT_OFFIC
  */
 async function rerouteAssignmentSpec(tx: Tx, app: AppRow, stage: Stage): Promise<AssignmentSpec> {
   const spec = await assignmentSpec(tx, app, stage);
-  return CREDIT_REVIEW_STAGES.includes(stage) ? { ...spec, roles: [...REROUTE_CREDIT_ROLES] } : spec;
+  if (CREDIT_REVIEW_STAGES.includes(stage)) return { ...spec, roles: [...REROUTE_CREDIT_ROLES] };
+  // A pinned Unit Head stays strict for automatic routing, but a Super Admin must be able to pick any other
+  // eligible Unit Head when the configured one is inactive, has lost the role or is excluded.
+  if (stage === "UNIT_HEAD_REVIEW" && spec.only) return { ...spec, only: null, scopeNote: "Any eligible Unit Head (automatic routing keeps the configured officer)" };
+  return spec;
 }
 
 export interface RerouteOption extends EligibleStaff {

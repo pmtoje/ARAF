@@ -116,6 +116,9 @@ describe("Merchant Officer Lead / Head originating retail products", () => {
     const t = await openTaskOf(id);
     expect([t.stage, t.email]).toEqual(["MO_HEAD_REVIEW", "mo.head@altbank.ng"]);
     await act(id, "ENDORSE", { reason: "Reviewed the vendor, customer and amount; endorsed for credit." });
+    // Single retail route: the Unit Head approves before credit.
+    expect((await openTaskOf(id)).stage).toBe("UNIT_HEAD_REVIEW");
+    await act(id, "APPROVE", {});
     expect((await openTaskOf(id)).stage).toBe("FIRST_CREDIT_REVIEW");
   });
 });
@@ -149,7 +152,11 @@ describe("Product-specific documentation", () => {
   it("defaults follow the product and customer category; Staff Salary Advance has no invoice confirmation", async () => {
     const { checklistItems } = await import("@/server/domain/closing-checklist");
     const req = async (k: string) => (await checklistItems(db, k)).filter((i) => i.required).map((i) => i.code);
-    expect(await req("VENDOR_FINANCING:BUSINESS_OWNER")).toEqual(expect.arrayContaining(["PRE_DISBURSEMENT", "GSI_FORM", "UNDATED_CHEQUES", "DOMICILIATION_UNDERTAKING"]));
+    expect(await req("VENDOR_FINANCING:BUSINESS_OWNER")).toEqual(expect.arrayContaining(["PRE_DISBURSEMENT", "GSI_FORM", "UNDATED_CHEQUES", "DOMICILIATION_UNDERTAKING", "LIEN_ON_FINANCED_GOODS"]));
+    expect(await req("VENDOR_FINANCING:BUSINESS_OWNER")).toEqual(expect.arrayContaining(["CUSTOMER_REQUEST_LETTER", "PROFORMA_INVOICE", "ALTMALL_ONBOARDING_EVIDENCE", "TRUST_RECEIPT", "SET_OFF_AUTHORITY", "RBE_CONCURRENCE"]));
+    expect(await req("WAKEELBOOST")).not.toContain("LIEN_ON_FINANCED_GOODS");
+    expect(await req("WAKEELBOOST")).not.toContain("DOMICILIATION_AGREEMENT");
+    expect(await req("WAKEELBOOST")).not.toContain("TRUST_RECEIPT");
     expect(await req("ALT_POWER:BUSINESS_OWNER")).toEqual(expect.arrayContaining(["REMITA_MANDATE", "DOMICILIATION_UNDERTAKING"]));
     expect(await req("ALT_POWER:SALARY_EARNER")).toContain("REMITA_MANDATE");
     expect(await req("ALT_POWER:SALARY_EARNER")).not.toContain("DOMICILIATION_UNDERTAKING");

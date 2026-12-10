@@ -68,6 +68,8 @@ export default async function InvoiceConfirmation({ params }: { params: Promise<
               )}
               <dt>Amount requested</dt>
               <dd>{formatKobo(app?.requested_amount_kobo)}</dd>
+              <dt>Customer account</dt>
+              <dd className="mono">{r.customer_account_number ?? r.repayment_account?.accountNumber ?? "—"}</dd>
               <dt>Initiator</dt>
               <dd>{r.initiator_name ?? "—"}</dd>
               <dt>Sent</dt>

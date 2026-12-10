@@ -1,7 +1,7 @@
 /**
  * Bank decisions of December 2026:
  *  - no transaction above ₦50,000,000 is processed on ARAF;
- *  - the disbursement cutoff is 4:00 pm Lagos time (configurable by the Super Admin);
+ *  - the disbursement cutoff is 3:00 pm Lagos time (bank process flow; configurable by the Super Admin);
  *  - evidence that the CRMS code was logged is required before disbursement, for every product;
  *  - Staff Salary Advance is removed for everyone.
  */
@@ -45,9 +45,9 @@ describe("no transaction above ₦50,000,000", () => {
   });
 });
 
-describe("disbursement cutoff: 4:00 pm Lagos", () => {
-  it("defaults to 4:00 pm; ready after the cutoff or at a weekend means the next business day", async () => {
-    expect(await cutoffTime(db)).toBe("16:00");
+describe("disbursement cutoff: 3:00 pm Lagos", () => {
+  it("defaults to 3:00 pm; ready after the cutoff or at a weekend means the next business day", async () => {
+    expect(await cutoffTime(db)).toBe("15:00");
     expect(cutoffLabel("16:00")).toBe("4:00 pm");
     // Wednesday 2 Dec 2026.
     expect(processingDay(fromLagos(2026, 12, 2, 15, 59), "16:00")).toEqual({ date: "2026-12-02", afterCutoff: false });
@@ -60,10 +60,10 @@ describe("disbursement cutoff: 4:00 pm Lagos", () => {
   it("only a Super Admin can change it, with a reason; the change is audited", async () => {
     await expect(setCutoffTime(await ctxFor("do1@altbank.ng"), "15:00", "Operations memo")).rejects.toMatchObject({ code: "FORBIDDEN" });
     await expect(setCutoffTime(await ctxFor("superadmin@altbank.ng"), "25:00", "Operations memo")).rejects.toMatchObject({ code: "VALIDATION" });
-    await setCutoffTime(await ctxFor("superadmin@altbank.ng"), "15:00", "Operations memo OPS/2026/12");
-    expect(await cutoffTime(db)).toBe("15:00");
+    await setCutoffTime(await ctxFor("superadmin@altbank.ng"), "16:00", "Operations memo OPS/2026/12");
+    expect(await cutoffTime(db)).toBe("16:00");
     const a = (await db.query("SELECT details FROM audit_events WHERE action = 'DISBURSEMENT_CUTOFF_CHANGED'")).rows;
-    expect(a[0].details).toEqual({ before: "16:00", after: "15:00" });
+    expect(a[0].details).toEqual({ before: "15:00", after: "16:00" });
   });
 });
 

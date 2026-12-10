@@ -47,6 +47,20 @@ describe("Signing on the RM's tablet", () => {
     expect(a.details.signatories).toHaveLength(2);
   });
 
+  it("a customer signing alone signs the bank letter in its own signature area; the issuance records it", async () => {
+    const { id, offerId } = await atOffer();
+    const r = await signDocumentOnDevice(await ctxFor(RM), base(id, offerId), "Mozilla/5.0 (iPad)");
+    expect(r.category).toBe("SIGNED_OFFER");
+    const doc = (await db.query("SELECT * FROM documents WHERE id = $1", [r.documentId])).rows[0];
+    expect(doc.mime_type).toBe("text/html");
+    const html = (await objectStore().get(doc.storage_key)).toString("utf8");
+    expect(html).toContain('data-araf-signed="customer"');
+    expect(html).not.toContain('data-araf-sign="customer"');
+    const iss = (await db.query("SELECT signed_document_id, signing_method FROM offer_issuances WHERE application_id = $1", [id])).rows[0];
+    expect(iss).toMatchObject({ signed_document_id: r.documentId, signing_method: "DIGITAL" });
+    expect((await audits("DOCUMENT_SIGNED_ON_DEVICE"))[0].details.inPlace).toBe(true);
+  });
+
   it("needs consent, an identity check and a real signature; only the officer preparing the pack can take signatures", async () => {
     const { id, offerId } = await atOffer();
     const rm = await ctxFor(RM);

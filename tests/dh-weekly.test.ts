@@ -73,6 +73,9 @@ describe("Weekly Divisional Head report: delivery", () => {
     const admin = await ctxFor("superadmin@altbank.ng");
     const uh = await sid("unit.head@altbank.ng");
     await setOrgLink(admin, { staffId: await sid("rm.ade@altbank.ng"), relation: "UNIT_HEAD", managerId: uh, reason: "Ade reports to Olu for reporting." });
+    // Olu approves this WakeelBoost request at the Unit Head step as the only Payments and Collections Unit Head.
+    await db.query("UPDATE role_assignments SET active = false WHERE role = 'UNIT_HEAD_PAYMENTS_COLLECTIONS'");
+    await db.query("INSERT INTO role_assignments (staff_id, role) VALUES ($1,'UNIT_HEAD_PAYMENTS_COLLECTIONS')", [uh]);
     const now = FIXED_NOW;
     const id = await createSubmittedCase({ initiator: "RM", amountKobo: N(1_500_000), now });
     await driveToOffer(id, now); // includes a Unit Head approval

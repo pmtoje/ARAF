@@ -28,6 +28,8 @@ export interface FacilityState {
   stages: StageTime[];
   counts: { approvals: number; exceptions: number; returns: number; documentAmendments: number };
   transactionReferences: { reference: string; event: string; at: Date }[];
+  /** Offer letter issued after final approval: generation, delivery, signature or failure. */
+  offer: { label: string; tone: "ok" | "info" | "warn" | "danger"; at: Date | null } | null;
 }
 
 const h = (ms: number) => Math.max(0, Math.round((ms / 3_600_000) * 10) / 10);
@@ -85,7 +87,7 @@ export async function facilityState(q: Db, appId: string, now: Date): Promise<Fa
   if (open && !open.assignee) delay.push({ reason: "The current task has nobody assigned.", tone: "danger" });
   const correction = (
     await q.query<{ reason: string; name: string; from_stage: string }>(
-      "SELECT c.reason, s.full_name AS name, c.from_stage FROM corrections c JOIN staff s ON s.id = c.requested_by WHERE c.application_id = $1 AND c.resolved_at IS NULL ORDER BY c.created_at DESC LIMIT 1",
+      "SELECT c.reason, coalesce(s.full_name, 'ARAF Intelligence') AS name, c.from_stage FROM corrections c LEFT JOIN staff s ON s.id = c.requested_by WHERE c.application_id = $1 AND c.resolved_at IS NULL ORDER BY c.created_at DESC LIMIT 1",
       [appId],
     )
   ).rows[0];
@@ -132,7 +134,25 @@ export async function facilityState(q: Db, appId: string, now: Date): Promise<Fa
     )
   ).rows;
 
+  const oi = (
+    await q.query<{ check_status: string; send_status: string; signed_at: Date | null; signing_method: string | null; sent_at: Date | null; delivered_at: Date | null; failed_at: Date | null; created_at: Date }>(
+      "SELECT i.* FROM offer_issuances i JOIN applications a ON a.id = i.application_id AND a.current_version_id = i.version_id WHERE i.application_id = $1 AND i.superseded_at IS NULL",
+      [appId],
+    )
+  ).rows[0];
+  let offer: FacilityState["offer"] = null;
+  if (oi) {
+    if (oi.signed_at) offer = { label: `Offer letter signed by the customer (${oi.signing_method === "DIGITAL" ? "online" : "paper copy"})`, tone: "ok", at: oi.signed_at };
+    else if (oi.check_status === "HELD") offer = { label: "Offer letter held: a check failed, so it was not sent", tone: "danger", at: oi.created_at };
+    else if (oi.send_status === "FAILED") offer = { label: "Offer letter e-mail failed", tone: "danger", at: oi.failed_at };
+    else if (oi.send_status === "DELIVERED") offer = { label: "Offer letter delivered to the customer; awaiting signature", tone: "info", at: oi.delivered_at };
+    else if (oi.send_status === "SENT") offer = { label: "Offer letter sent to the customer; awaiting signature", tone: "info", at: oi.sent_at };
+    else if (oi.send_status === "QUEUED") offer = { label: "Offer letter being sent to the customer", tone: "info", at: oi.created_at };
+    else offer = { label: "Offer letter generated; not sent yet", tone: "warn", at: oi.created_at };
+    if (offer.tone === "danger") delay.push({ reason: `${offer.label}. See Closing documents.`, tone: "danger" });
+  }
   return {
+    offer,
     stage: app.stage,
     stageLabel: label(app.stage),
     finished,

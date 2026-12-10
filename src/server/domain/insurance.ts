@@ -191,3 +191,30 @@ export async function saveInsuranceSettings(
     await audit(tx, ctx, { action: "INSURANCE_SETTINGS_CHANGED", actorRole: "SUPER_ADMIN", reason: p.reason.trim(), details: { previous: before, next } });
   });
 }
+
+/**
+ * Before submission the RM is shown the insurance amount and confirms the customer was told to fund their AltBank
+ * account with it. The amount is recomputed here from the saved request and the current settings (never taken from
+ * the browser) and recorded on the request's audit trail. Returns null when the insurance instruction is off.
+ */
+export async function insuranceFundingQuote(q: Db, applicationId: string) {
+  const s = await insuranceSettings(q);
+  if (!s?.enabled) return null;
+  const a = (await q.query<{ requested_amount_kobo: string | null }>("SELECT requested_amount_kobo FROM applications WHERE id = $1", [applicationId])).rows[0];
+  const requested = Number(a?.requested_amount_kobo ?? 0);
+  if (!requested) return null;
+  return { requestedKobo: requested, totalBp: s.total_bp, insuranceKobo: insuranceSplit(requested, s).totalKobo };
+}
+
+export async function recordInsuranceFundingAdvice(ctx: import("../context").Ctx, applicationId: string, quote: NonNullable<Awaited<ReturnType<typeof insuranceFundingQuote>>>) {
+  const { withTx } = await import("../db");
+  const { audit } = await import("../audit");
+  await withTx(async (tx) => {
+    await audit(tx, ctx, {
+      action: "INSURANCE_FUNDING_ADVISED",
+      applicationId,
+      reason: `Customer told to credit their AltBank account with ${formatKobo(quote.insuranceKobo)} (${pct(quote.totalBp)} of ${formatKobo(quote.requestedKobo)} requested) for Takaful insurance.`,
+      details: { insuranceKobo: quote.insuranceKobo, requestedKobo: quote.requestedKobo, rateBp: quote.totalBp },
+    });
+  });
+}

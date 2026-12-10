@@ -70,6 +70,7 @@ export function SlaForm({ v }: { v: SlaFormValues }) {
           </fieldset>
           <div className="field">
             <label htmlFor="sla-hol">Public holidays (YYYY-MM-DD, one per line)</label>
+            <span className="hint">Add each holiday as it is declared. ARAF skips these days for SLAs, the disbursement cut-off and the RM&apos;s post-disbursement document due times.</span>
             <textarea id="sla-hol" name="holidays" rows={3} defaultValue={v.holidays} />
             {st.fields?.holidays && <span className="err">{st.fields.holidays}</span>}
           </div>

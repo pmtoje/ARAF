@@ -6,7 +6,7 @@ import { audit } from "../audit";
 import { forbidden, invalid, notFound } from "../errors";
 import { holdsRole } from "./access";
 
-export const SWITCHES = { REPAYMENT_TRACKER: "REPAYMENT_TRACKER", VF_TL_PHOTO_REVIEW: "VF_TL_PHOTO_REVIEW", BOUQUET_APPROVALS: "BOUQUET_APPROVALS", AI_DOCUMENT_READER: "AI_DOCUMENT_READER" } as const;
+export const SWITCHES = { REPAYMENT_TRACKER: "REPAYMENT_TRACKER", VF_TL_PHOTO_REVIEW: "VF_TL_PHOTO_REVIEW", BOUQUET_APPROVALS: "BOUQUET_APPROVALS", AI_DOCUMENT_READER: "AI_DOCUMENT_READER", ARAF_AUTO_REVIEW: "ARAF_AUTO_REVIEW" } as const;
 export type SwitchKey = keyof typeof SWITCHES;
 
 export async function isEnabled(q: Db, key: SwitchKey): Promise<boolean> {

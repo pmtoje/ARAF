@@ -8,7 +8,7 @@ import { LinkForm } from "./LinkForm";
 export const metadata = { title: "Reporting lines" };
 
 /** Staff in scope for a "reports to Unit Head" line: everyone who originates, reviews or sells. */
-const UNIT_MEMBER_ROLES = ["RM", "TEAM_LEAD", "MERCHANT_OFFICER", "MERCHANT_OFFICER_LEAD", "MERCHANT_OFFICER_HEAD", "DELIGHT_OFFICER", "SMILE_ASSOCIATE", "BUSINESS_PERFORMANCE_MANAGER", "ALTPHONES_PRODUCT_MANAGER", "HEAD_OF_RETAIL_SALES", "HEAD_OF_UNIT", "ANM", "PRODUCT_MANAGER"];
+const UNIT_MEMBER_ROLES = ["RM", "TEAM_LEAD", "MERCHANT_OFFICER", "MERCHANT_OFFICER_LEAD", "MERCHANT_OFFICER_HEAD", "DELIGHT_OFFICER", "SMILE_ASSOCIATE", "BUSINESS_PERFORMANCE_MANAGER", "ALTPHONES_PRODUCT_MANAGER", "ALTPOWER_PRODUCT_MANAGER", "HEAD_OF_RETAIL_SALES", "HEAD_OF_UNIT", "ANM", "PRODUCT_MANAGER"];
 
 async function holders(roles: readonly string[]) {
   return (

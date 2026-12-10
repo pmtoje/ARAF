@@ -1,7 +1,7 @@
 "use server";
 import { revalidatePath } from "next/cache";
 import { baseCtx } from "../../_lib/auth";
-import { submitCustomerPack, uploadCustomerSigned } from "@/server/domain/customer-pack";
+import { signOfferOnline, submitCustomerPack, uploadCustomerSigned } from "@/server/domain/customer-pack";
 import { DomainError } from "@/server/errors";
 
 export interface CustomerActionState {
@@ -41,6 +41,19 @@ export async function customerSubmitAction(_p: CustomerActionState, fd: FormData
     await submitCustomerPack(ctx, token);
     revalidatePath(`/c/${token}`);
     return { ok: true, message: "Submitted. Thank you — your Relationship Manager has been notified.", nonce: Date.now() };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+/** Customer link: sign the offer letter online, in its own signature area. */
+export async function customerSignAction(_p: CustomerActionState, fd: FormData): Promise<CustomerActionState> {
+  const token = String(fd.get("token") ?? "");
+  try {
+    const ctx = await baseCtx();
+    await signOfferOnline(ctx, token, String(fd.get("signature") ?? ""), fd.get("accept") === "on");
+    revalidatePath(`/c/${token}`);
+    return { ok: true, message: "Signed. Thank you.", nonce: Date.now() };
   } catch (e) {
     return fail(e);
   }

@@ -32,6 +32,8 @@ export interface QueueQuery {
   q?: string | null;
   page?: number;
   pageSize?: number;
+  /** Limit the queue to one product workflow (for the product workspaces). */
+  workflow?: string | null;
   /** Return every matching row (the page groups them by priority and paginates itself). */
   all?: boolean;
 }
@@ -78,9 +80,19 @@ export async function actionQueue(q: Db, staffId: string, query: QueueQuery) {
     params.push(`%${query.q.toLowerCase()}%`);
     where.push(`(lower(a.ref) LIKE $${params.length} OR lower(coalesce(a.customer_name,'')) LIKE $${params.length})`);
   }
+  if (query.workflow) {
+    params.push(query.workflow);
+    where.push(`a.workflow = $${params.length}`);
+  }
   const base = `FROM tasks t JOIN applications a ON a.id = t.application_id WHERE ${where.join(" AND ")}`;
   const total = Number((await q.query<{ n: string }>(`SELECT count(*) AS n ${base}`, params)).rows[0].n);
-  const allTotal = Number((await q.query<{ n: string }>("SELECT count(*) AS n FROM tasks WHERE status = 'OPEN' AND assignee_id = $1", [staffId])).rows[0].n);
+  const allTotal = query.workflow
+    ? Number(
+        (
+          await q.query<{ n: string }>("SELECT count(*) AS n FROM tasks t JOIN applications a ON a.id = t.application_id WHERE t.status = 'OPEN' AND t.assignee_id = $1 AND a.workflow = $2", [staffId, query.workflow])
+        ).rows[0].n,
+      )
+    : Number((await q.query<{ n: string }>("SELECT count(*) AS n FROM tasks WHERE status = 'OPEN' AND assignee_id = $1", [staffId])).rows[0].n);
   const rows = (
     await q.query<QueueItem>(
       `SELECT t.id AS task_id, t.application_id, a.ref, a.customer_name, a.requested_amount_kobo, t.stage, t.assignee_role, t.assigned_at,
@@ -117,7 +129,7 @@ export async function initiatorRequests(q: Db, staffId: string) {
 }
 
 /** Requests a person reviewed, approved or was assigned (not their own): where each one is now, through disbursement. */
-export async function reviewedRequests(q: Db, staffId: string) {
+export async function reviewedRequests(q: Db, staffId: string, opts: { workflow?: string | null } = {}) {
   return (
     await q.query(
       `WITH mine AS (
@@ -135,21 +147,26 @@ export async function reviewedRequests(q: Db, staffId: string) {
          LEFT JOIN tasks t ON t.application_id = a.id AND t.status = 'OPEN'
          LEFT JOIN staff s ON s.id = t.assignee_id
          LEFT JOIN disbursements ds ON ds.application_id = a.id
-        WHERE a.initiator_id <> $1
+        WHERE a.initiator_id <> $1 AND ($2::text IS NULL OR a.workflow = $2)
         ORDER BY a.updated_at DESC
         LIMIT 500`,
-      [staffId],
+      [staffId, opts.workflow ?? null],
     )
   ).rows;
 }
 
-export async function bookedRequests(q: Db, opts: { initiatorId?: string | null }) {
+export async function bookedRequests(q: Db, opts: { initiatorId?: string | null; workflow?: string | null }) {
   const params: unknown[] = [];
-  let where = "TRUE";
+  const conditions = ["TRUE"];
   if (opts.initiatorId) {
     params.push(opts.initiatorId);
-    where = `a.initiator_id = $1`;
+    conditions.push(`a.initiator_id = $${params.length}`);
   }
+  if (opts.workflow) {
+    params.push(opts.workflow);
+    conditions.push(`a.workflow = $${params.length}`);
+  }
+  const where = conditions.join(" AND ");
   const rows = (
     await q.query(
       `SELECT a.id, a.ref, a.customer_name, a.requested_amount_kobo, a.status, a.stage, a.vendor_confirmed_at, a.process_completed_at, a.repayment_prompts_active_at,
@@ -212,7 +229,7 @@ export async function getCase(ctx: Ctx, appId: string) {
       [appId],
     )
   ).rows;
-  const corrections = (await db.query("SELECT c.*, s.full_name AS requested_by_name FROM corrections c JOIN staff s ON s.id = c.requested_by WHERE application_id = $1 ORDER BY seq", [appId])).rows;
+  const corrections = (await db.query("SELECT c.*, coalesce(s.full_name, 'ARAF Intelligence') AS requested_by_name FROM corrections c LEFT JOIN staff s ON s.id = c.requested_by WHERE application_id = $1 ORDER BY seq", [appId])).rows;
   const assessment = await latestAssessment(db, appId);
   const assessments = (await db.query("SELECT a.*, s.full_name AS assessor_name FROM credit_assessments a JOIN staff s ON s.id = a.assessor_id WHERE application_id = $1 ORDER BY created_at DESC", [appId])).rows;
   const documents = await listDocuments(db, appId);

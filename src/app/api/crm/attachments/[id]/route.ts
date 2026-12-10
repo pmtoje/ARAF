@@ -4,6 +4,7 @@ import { baseCtx } from "../../../../_lib/auth";
 import { lookupSession, SESSION_COOKIE } from "@/server/auth/session";
 import { readAttachment, verifyAttachmentLink } from "@/server/crm/attachments";
 import { DomainError } from "@/server/errors";
+import { contentDisposition } from "@/lib/download";
 
 /** CRM attachment view/download: live session + a link signed for this user and session; ticket access re-checked. */
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -23,7 +24,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       status: 200,
       headers: {
         "Content-Type": file.mime_type,
-        "Content-Disposition": `${mode === "download" ? "attachment" : "inline"}; filename="${file.filename.replace(/"/g, "")}"`,
+        "Content-Disposition": contentDisposition(file.filename, mode === "download" ? "attachment" : "inline"),
         "Cache-Control": "private, no-store",
         "X-Content-Type-Options": "nosniff",
         "Content-Security-Policy": "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'",

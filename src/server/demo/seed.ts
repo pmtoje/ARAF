@@ -43,9 +43,12 @@ export const DEMO_STAFF: DemoStaff[] = [
   { email: "lead1@altbank.ng", name: "Femi Lead-One", roles: [{ role: "CREDIT_LEAD_1" }], unit: "Credit" },
   { email: "lead2@altbank.ng", name: "Zainab Lead-Two", roles: [{ role: "CREDIT_LEAD_2" }], unit: "Credit" },
   { email: "unit.head@altbank.ng", name: "Olu Unit-Head", roles: [{ role: "UNIT_HEAD" }], unit: "Credit" },
+  { email: "uh.pc@altbank.ng", name: "Kola Payments-Collections (synthetic)", roles: [{ role: "UNIT_HEAD_PAYMENTS_COLLECTIONS" }], unit: "Payments and Collections" },
   { email: "div.head@altbank.ng", name: "Grace Divisional-Head", roles: [{ role: "DIVISIONAL_HEAD" }], unit: "Credit" },
+  { email: "cx.one@altbank.ng", name: "Ada CX-Reviewer", roles: [{ role: "CX_CREDIT_REVIEWER" }], unit: "Credit" },
   { email: "do1@altbank.ng", name: "Peter Disburse-One", roles: [{ role: "DISBURSEMENT_OFFICER_1" }], unit: "Operations" },
   { email: "do2@altbank.ng", name: "Mary Disburse-Two", roles: [{ role: "DISBURSEMENT_OFFICER_2" }], unit: "Operations" },
+  { email: "pdo@altbank.ng", name: "Tolu Pre-Disbursement (synthetic)", roles: [{ role: "PRE_DISBURSEMENT_OFFICER" }], unit: "Operations" },
   { email: "legal.officer@altbank.ng", name: "Lanre Legal", roles: [{ role: "LEGAL_REVIEWER" }], unit: "Legal" },
   { email: "invoice.officer@altbank.ng", name: "Ifeoma Invoice (synthetic)", roles: [{ role: "INVOICE_CONFIRMATION_OFFICER" }], unit: "Operations" },
   { email: "shariah.officer@altbank.ng", name: "Aisha Shariah", roles: [{ role: "SHARIAH_REVIEWER" }], unit: "Shariah Compliance" },
@@ -125,6 +128,14 @@ export async function seedReferenceData(q: Db, opts: { includeDemo?: boolean } =
       );
     }
   }
+  // Two-level disbursement (demo): the synthetic Disbursement Officers form the central ("middle") team and the
+  // synthetic PDO is the central PDO. Real assignments are configured by the Super Admin.
+  if (includeDemo && ids["do1@altbank.ng"] && ids["do2@altbank.ng"]) {
+    for (const e of ["do1@altbank.ng", "do2@altbank.ng"])
+      await q.query("INSERT INTO disbursement_central_officers (staff_id, reason) VALUES ($1, 'Synthetic demo central disbursement team') ON CONFLICT DO NOTHING", [ids[e]]);
+  }
+  if (includeDemo && ids["pdo@altbank.ng"] && !(await q.query("SELECT 1 FROM pdo_routing_rules WHERE kind = 'CENTRAL' AND active")).rowCount)
+    await q.query("INSERT INTO pdo_routing_rules (kind, value, staff_id, reason) VALUES ('CENTRAL', NULL, $1, 'Synthetic demo central PDO')", [ids["pdo@altbank.ng"]]);
   // Demo reporting lines for the synthetic Merchant Officer team (routing is deterministic in demos and tests).
   if (includeDemo && ids["mo.chi@altbank.ng"] && ids["mo.lead@altbank.ng"] && ids["mo.head@altbank.ng"]) {
     await q.query("INSERT INTO org_links (staff_id, relation, manager_id, reason) VALUES ($1,'MO_LEAD',$2,'Synthetic demo team'), ($2,'MO_HEAD',$3,'Synthetic demo team') ON CONFLICT DO NOTHING", [ids["mo.chi@altbank.ng"], ids["mo.lead@altbank.ng"], ids["mo.head@altbank.ng"]]);

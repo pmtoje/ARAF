@@ -7,6 +7,7 @@ import { checklistStatus } from "@/server/domain/closing-checklist";
 import { IC_STATUS_LABELS, icForApplication } from "@/server/domain/invoice-confirmation";
 import { RepaymentAccountForm } from "./RepaymentAccountForm";
 import { ClosingConfirmations } from "./ClosingConfirmations";
+import { OfferIssuance } from "./OfferIssuance";
 
 const ic = { className: "icon", "aria-hidden": true } as const;
 
@@ -48,6 +49,7 @@ export async function ClosingDocuments({ appId, canEdit, canSign = false, link, 
           </span>
         </p>
       )}
+      <OfferIssuance appId={appId} canResend={canEdit || (!!viewerId && viewerId === app.initiator_id)} />
       <ul className="closing-list">
         {st.items.map((i) => (
           <li key={i.kind}>

@@ -92,7 +92,7 @@ export async function retailDashboard(q: Db, scope: RetailScope, f: RetailFilter
          (SELECT count(*) FROM disbursements di JOIN applications a ON a.id = di.application_id WHERE ${sql})::text AS disbursed_n,
          (SELECT count(*) FROM applications a WHERE ${sql} AND a.status = 'REJECTED')::text AS declined,
          (SELECT count(*) FROM applications a WHERE ${sql} AND a.status = 'WITHDRAWN')::text AS withdrawn,
-         (SELECT count(*) FROM applications a WHERE ${sql} AND a.status = 'COMPLETED')::text AS completed`,
+         (SELECT count(*) FROM applications a WHERE ${sql} AND a.status IN ('COMPLETED','CLOSED'))::text AS completed`,
     )
   )[0];
   const declineReasons = await run<{ stage: string; reason: string; n: string }>(

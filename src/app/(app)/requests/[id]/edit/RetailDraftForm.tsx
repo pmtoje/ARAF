@@ -1,14 +1,16 @@
 "use client";
 import { useActionState, useEffect, useMemo, useRef, useState } from "react";
-import { useFormStatus } from "react-dom";
+import { flushSync, useFormStatus } from "react-dom";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, CheckCircle2, Circle, Plus, Trash2 } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Circle, Plus, ShieldAlert, Trash2 } from "lucide-react";
 import { FormMessages } from "@/components/forms";
 import { AmountInput, DigitsInput, SearchSelect, amountToKobo, formatNaira, groupAmount } from "@/components/inputs";
 import { saveRetailDraftAction } from "../../retail-actions";
 import { EMPLOYMENT_STATUSES, SALARY_FREQUENCIES } from "@/lib/customer-types";
 
 export interface RetailFormProps {
+  /** Takaful insurance debit as a share of the approved amount (basis points), when the instruction is switched on. */
+  insuranceBp?: number | null;
   applicationId: string;
   taskId: string;
   ref_: string;
@@ -93,16 +95,74 @@ function Field({ id, label, children, hint, error, required }: { id: string; lab
   );
 }
 
-function Buttons({ isCorrection, setIntent, dirty }: { isCorrection: boolean; setIntent: (s: string) => void; dirty: boolean }) {
+interface InsurancePrompt {
+  kobo: number;
+  pct: string;
+  requestedKobo: number;
+}
+
+function Buttons({ isCorrection, setIntent, dirty, insurance, onAdvised }: { isCorrection: boolean; setIntent: (s: string) => void; dirty: boolean; insurance: InsurancePrompt | null; onAdvised: () => void }) {
   const { pending } = useFormStatus();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const label = pending ? "Submitting…" : isCorrection ? "Save and resubmit" : "Save and submit application";
   return (
     <div className="row">
       <button type="submit" className="btn" disabled={pending} onClick={() => setIntent("save")}>
         {pending ? "Saving…" : dirty ? "Save draft" : "Save draft (no changes)"}
       </button>
-      <button type="submit" className="btn btn-primary" disabled={pending} onClick={() => setIntent("submit")}>
-        {pending ? "Submitting…" : isCorrection ? "Save and resubmit" : "Save and submit application"}
-      </button>
+      {insurance ? (
+        <>
+          <button ref={button} type="button" className="btn btn-primary" disabled={pending} onClick={() => dialog.current?.showModal()}>
+            {label}
+          </button>
+          {/* Before submitting: the RM sees the insurance amount so the customer can fund their account in time. */}
+          <dialog ref={dialog} className="modal ins-modal" aria-labelledby="ins-t" aria-describedby="ins-d">
+            <div className="modal-body">
+              <h2 id="ins-t" className="ins-modal-title">
+                <ShieldAlert className="icon" aria-hidden="true" /> Insurance: tell your customer now
+              </h2>
+              <p id="ins-d" style={{ marginTop: 0 }}>
+                Ask the customer to credit their <strong>AltBank account</strong> with the insurance amount below. The bank debits it after final approval; if the money is not there, disbursement is delayed.
+              </p>
+              <div className="ins-modal-amount" data-testid="insurance-funding-amount">
+                <span className="small muted">Amount to fund (Takaful, {insurance.pct}%)</span>
+                <strong className="tnum">{formatNaira(insurance.kobo)}</strong>
+                <span className="small muted tnum">
+                  {insurance.pct}% of {formatNaira(insurance.requestedKobo)} requested
+                </span>
+              </div>
+              <ul className="small" style={{ margin: 0, paddingLeft: 18, lineHeight: 1.6 }}>
+                <li>If a lower amount is approved, the debit is lower; ARAF shows the final figure after approval.</li>
+                <li>Do not collect insurance in cash or into any other account.</li>
+              </ul>
+            </div>
+            <div className="modal-actions">
+              <button type="button" className="btn" onClick={() => dialog.current?.close()} autoFocus>
+                Go back
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => {
+                  dialog.current?.close();
+                  flushSync(() => {
+                    setIntent("submit");
+                    onAdvised();
+                  });
+                  button.current?.form?.requestSubmit();
+                }}
+              >
+                I have told the customer, submit
+              </button>
+            </div>
+          </dialog>
+        </>
+      ) : (
+        <button type="submit" className="btn btn-primary" disabled={pending} onClick={() => setIntent("submit")}>
+          {label}
+        </button>
+      )}
     </div>
   );
 }
@@ -125,6 +185,7 @@ export function RetailDraftForm(props: RetailFormProps) {
   const [bvn, setBvn] = useState("");
   const [tin, setTin] = useState("");
   const [intent, setIntentRaw] = useState("save");
+  const [insuranceAdvised, setInsuranceAdvised] = useState(false);
   const [attempted, setAttempted] = useState(props.isCorrection);
   const setIntent = (v: string) => {
     if (v === "submit") setAttempted(true);
@@ -192,6 +253,9 @@ export function RetailDraftForm(props: RetailFormProps) {
   const account = vendor?.accounts.find((a) => a.id === t.vendorAccountId);
   const st = props.structures.find((s) => s.code === structure);
   const amountKobo = amountToKobo(money.requestedAmountKobo ?? "");
+  // Same rounding as the instruction issued after final approval (insuranceSplit).
+  const insuranceKobo = props.insuranceBp && amountKobo ? Math.round((amountKobo * props.insuranceBp) / 10_000) : null;
+  const insurancePct = props.insuranceBp ? (props.insuranceBp / 100).toLocaleString("en-NG", { maximumFractionDigits: 2 }) : "";
   const obligationsTotal = useMemo(() => obligations.reduce((s, o) => s + (amountToKobo(o.monthly) ?? 0), 0), [obligations]);
 
   const payload = JSON.stringify({
@@ -272,10 +336,17 @@ export function RetailDraftForm(props: RetailFormProps) {
             </span>
           </div>
         )}
+        {props.isCorrection && (
+          <div className="field">
+            <label htmlFor="reworkNote">What did you change? (shown to the reviewers)</label>
+            <textarea id="reworkNote" name="reworkNote" rows={3} placeholder="Describe the rework you completed so the reviewer can check it quickly." />
+          </div>
+        )}
         <input type="hidden" name="applicationId" value={props.applicationId} />
         <input type="hidden" name="taskId" value={props.taskId} />
         <input type="hidden" name="idempotencyKey" value={key} />
         <input type="hidden" name="intent" value={intent} />
+        <input type="hidden" name="insuranceAdvised" value={insuranceAdvised ? "1" : ""} />
         <input type="hidden" name="payload" value={payload} />
         <FormMessages state={state.ok ? { ...state, message: intent === "save" ? "Draft saved." : state.message } : state} />
 
@@ -473,7 +544,7 @@ export function RetailDraftForm(props: RetailFormProps) {
         <section className="card" id="facility" aria-labelledby="h-facility">
           <h2 id="h-facility">Facility</h2>
           <div className="grid-2">
-            <Field id="requestedAmountKobo" label="Requested amount" required hint={props.limits.maxAmountKobo !== null ? `Maximum ${formatNaira(props.limits.maxAmountKobo)}` : "Maximum not configured yet"} error={fe("requestedAmountKobo") ?? (amountKobo !== null && props.limits.maxAmountKobo !== null && amountKobo > props.limits.maxAmountKobo ? `The maximum for this product is ${formatNaira(props.limits.maxAmountKobo)}.` : undefined)}>
+            <Field id="requestedAmountKobo" label="Requested amount" required hint={`${props.limits.maxAmountKobo !== null ? `Maximum ${formatNaira(props.limits.maxAmountKobo)}` : "Maximum not configured yet"}${insuranceKobo ? ` · Insurance ${formatNaira(insuranceKobo)} (${insurancePct}%): the customer should fund their AltBank account with it` : ""}`} error={fe("requestedAmountKobo") ?? (amountKobo !== null && props.limits.maxAmountKobo !== null && amountKobo > props.limits.maxAmountKobo ? `The maximum for this product is ${formatNaira(props.limits.maxAmountKobo)}.` : undefined)}>
               <AmountInput id="requestedAmountKobo" value={money.requestedAmountKobo ?? ""} onChange={setM("requestedAmountKobo")} invalid={!!fe("requestedAmountKobo")} max={props.limits.maxAmountKobo} />
             </Field>
             <Field id="tenorMonths" label="Tenor (months)" required hint={props.limits.maxTenorMonths !== null ? `1 to ${props.limits.maxTenorMonths} months` : "Maximum not configured yet"} error={fe("tenorMonths")}>
@@ -819,8 +890,16 @@ export function RetailDraftForm(props: RetailFormProps) {
               <span>All requirements are met. Submitting sends the request to {isDo ? "the Outlet Service Supervisor" : "your Team Lead"}.</span>
             </div>
           )}
+          {insuranceKobo !== null && (
+            <div className="alert alert-warn" role="note" data-testid="insurance-funding">
+              <AlertTriangle className="icon" aria-hidden="true" />
+              <span>
+                <strong>Tell the customer to fund their AltBank account with {formatNaira(insuranceKobo)} for insurance.</strong> Takaful insurance is {insurancePct}% of the approved amount ({insurancePct}% of {formatNaira(amountKobo ?? 0)} requested = {formatNaira(insuranceKobo)}). The bank debits it from the customer&apos;s AltBank account after final approval, so ask them to credit the account now to avoid a delay at disbursement. If the approved amount is lower, the debit is lower. Do not collect it any other way.
+              </span>
+            </div>
+          )}
           {dirty && <p className="small muted">You have unsaved changes; saving refreshes the checklist.</p>}
-          <Buttons isCorrection={props.isCorrection} setIntent={setIntent} dirty={dirty} />
+          <Buttons isCorrection={props.isCorrection} setIntent={setIntent} dirty={dirty} onAdvised={() => setInsuranceAdvised(true)} insurance={insuranceKobo !== null && amountKobo ? { kobo: insuranceKobo, pct: insurancePct, requestedKobo: amountKobo } : null} />
         </section>
       </form>
     </div>

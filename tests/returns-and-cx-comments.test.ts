@@ -37,8 +37,8 @@ beforeEach(async () => {
 describe("one-time return prompt", () => {
   it("is shown once to the holder of the correction task and only they can mark it seen", async () => {
     await config("RETAIL_CX_V1");
-    await addStaff("cx.one@altbank.ng", "Ada CX-Reviewer", "CX_CREDIT_REVIEWER");
     const id = await vfCase("TL");
+    await act(id, "APPROVE", {}); // Unit Head first (bank process flow, Dec 2026)
     await act(id, "RETURN", { reason: "Add the latest bank statement page." });
     const holder = await openTaskOf(id);
     expect(holder.stage).toBe("INITIATOR_CORRECTION");
@@ -71,10 +71,10 @@ describe("one-time return prompt", () => {
 describe("returned requests go back to the reviewer who returned them", () => {
   it("CX policy: with two CX reviewers, resubmission returns to the one who treated it", async () => {
     await config("RETAIL_CX_V1");
-    await addStaff("cx.one@altbank.ng", "Ada CX-Reviewer", "CX_CREDIT_REVIEWER");
     await addStaff("cx.two@altbank.ng", "Tunde CX-Reviewer", "CX_CREDIT_REVIEWER");
     for (let i = 0; i < 3; i++) {
       const id = await vfCase("TL");
+      await act(id, "APPROVE", {}); // Unit Head first
       const returner = (await openTaskOf(id)).email!;
       await act(id, "RETURN", { reason: "Add the latest bank statement page." });
       await act(id, "RESUBMIT");
@@ -85,19 +85,36 @@ describe("returned requests go back to the reviewer who returned them", () => {
   });
 });
 
+describe("CX Credit Reviewer assignment", () => {
+  it("several people can hold the role; each new request goes to the one with the fewest open requests", async () => {
+    await config("RETAIL_CX_V1");
+    await addStaff("cx.two@altbank.ng", "Tunde CX-Reviewer", "CX_CREDIT_REVIEWER");
+    await addStaff("cx.three@altbank.ng", "Zara CX-Reviewer", "CX_CREDIT_REVIEWER");
+    const got: string[] = [];
+    for (let i = 0; i < 6; i++) {
+      const id = await vfCase("TL");
+      await act(id, "APPROVE", {}); // Unit Head first
+      got.push((await openTaskOf(id)).email!);
+    }
+    const counts = got.reduce((m, e) => m.set(e, (m.get(e) ?? 0) + 1), new Map<string, number>());
+    expect([...counts.keys()].sort()).toEqual(["cx.one@altbank.ng", "cx.three@altbank.ng", "cx.two@altbank.ng"]);
+    expect([...counts.values()]).toEqual([2, 2, 2]);
+  });
+});
+
 describe("CX review comment on approval", () => {
   it("is required, and is recorded with the decision for the approvers who follow", async () => {
     await config("RETAIL_CX_V1");
-    await addStaff("cx.one@altbank.ng", "Ada CX-Reviewer", "CX_CREDIT_REVIEWER");
     const id = await vfCase("RM");
     await act(id, "RECOMMEND", MGMT);
+    await act(id, "APPROVE", {}); // Unit Head first
     expect((await openTaskOf(id)).assignee_role).toBe("CX_CREDIT_REVIEWER");
     await recordFinal(id);
     await expect(act(id, "APPROVE", {})).rejects.toThrow(/CX review comment/);
     await expect(act(id, "APPROVE", { reason: "ok" })).rejects.toThrow(/CX review comment/);
     expect((await openTaskOf(id)).stage).toBe("FIRST_CREDIT_REVIEW");
     await act(id, "APPROVE", { reason: CX_NOTE });
-    expect((await openTaskOf(id)).stage).toBe("UNIT_HEAD_REVIEW");
+    expect((await openTaskOf(id)).stage).toBe("DIVISIONAL_HEAD_REVIEW");
     const d = (await db.query("SELECT reason, actor_role FROM decisions WHERE application_id = $1 AND action = 'APPROVE' AND stage = 'FIRST_CREDIT_REVIEW'", [id])).rows[0];
     expect(d).toMatchObject({ reason: CX_NOTE, actor_role: "CX_CREDIT_REVIEWER" });
   });

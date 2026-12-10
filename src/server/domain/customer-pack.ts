@@ -21,6 +21,9 @@ import { objectStore } from "../storage";
 import { notify } from "./notifications";
 import { enqueueEmail } from "../notify/outbox";
 import { uploadDocument } from "./documents";
+import { canSignOnline, recordSigned, storeSignedLetter } from "./offer-issuance";
+import { decodeSignature } from "./signing";
+import { formatDateOnly, lagosDate } from "../time";
 
 export const LINK_TTL_DAYS = 30;
 /** Generated pack document → the signed copy the customer returns. */
@@ -94,7 +97,7 @@ export interface CustomerPackView {
   open: boolean;
   closedReason: string | null;
   submittedAt: Date | null;
-  items: { kind: Kind; label: string; documentId: string; filename: string; signed: { filename: string; scan: string; at: Date } | null }[];
+  items: { kind: Kind; label: string; documentId: string; filename: string; signed: { filename: string; scan: string; at: Date } | null; signOnline: boolean }[];
 }
 
 /** What the customer sees (no identifiers beyond their first name, the reference and product). */
@@ -126,6 +129,7 @@ export async function customerPackView(ctx: Ctx, token: string): Promise<Custome
   const name = String(v.customerName ?? app.customer_name ?? "").trim();
   const rm = (await db.query<{ full_name: string; email: string }>("SELECT full_name, email FROM staff WHERE id = $1", [app.initiator_id])).rows[0];
   const order: Kind[] = ["OFFER", "GSI", "REMITA_SETUP"];
+  const online = r.open && !link.submitted_at ? await canSignOnline(db, app.id, link.version_id) : null;
   return {
     ref: app.ref,
     firstName: name.split(/\s+/)[0] || "Customer",
@@ -138,7 +142,7 @@ export async function customerPackView(ctx: Ctx, token: string): Promise<Custome
       .sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind))
       .map((g) => {
         const s = signed.find((x) => x.category === SIGNED_FOR[g.kind]);
-        return { kind: g.kind, label: PACK_LABEL[g.kind], documentId: g.document_id, filename: g.filename, signed: s ? { filename: s.filename, scan: s.scan_status, at: s.uploaded_at } : null };
+        return { kind: g.kind, label: PACK_LABEL[g.kind], documentId: g.document_id, filename: g.filename, signed: s ? { filename: s.filename, scan: s.scan_status, at: s.uploaded_at } : null, signOnline: g.kind === "OFFER" && !s && !!online && online.issuance.document_id === g.document_id };
       }),
   };
 }
@@ -229,4 +233,38 @@ export async function customerReturned(q: Db, appIds: string[]): Promise<Set<str
     [appIds],
   );
   return new Set(r.rows.map((x) => x.application_id));
+}
+
+/**
+ * The customer signs the offer letter online, in the letter's own signature area. Nothing else in the letter changes:
+ * the signed copy is the issued letter with the signature and today's date in the signature area. The customer only
+ * confirms they accept and signs; they cannot change any detail.
+ */
+export async function signOfferOnline(ctx: Ctx, token: string, signaturePng: string, accepted: boolean): Promise<void> {
+  if (!(await rateLimit(db, `cpack-sign:${ctx.ip ?? "?"}`, 20, 3600, ctx.now))) throw forbidden("Too many attempts. Please try again later.");
+  if (!accepted) throw invalid("Tick the box to confirm you have read the offer letter and accept its terms.");
+  decodeSignature(signaturePng);
+  await withTx(async (tx) => {
+    const r = await resolve(tx, token, ctx.now);
+    if (!r) throw notFound();
+    if (!r.open) throw gate(r.closedReason!);
+    const link = (await tx.query<LinkRow>("SELECT * FROM customer_pack_links WHERE id = $1 FOR UPDATE", [r.link.id])).rows[0];
+    if (link.submitted_at) throw gate("You have already submitted the signed documents.");
+    const s = await canSignOnline(tx, r.app.id, link.version_id);
+    if (!s) throw gate("This offer letter cannot be signed online. Download it, sign it and upload the signed copy.");
+    const app = (await tx.query("SELECT * FROM applications WHERE id = $1 FOR UPDATE", [r.app.id])).rows[0];
+    const today = lagosDate(ctx.now);
+    const [y, m, d] = today.split("-");
+    const doc = await storeSignedLetter(tx, ctx, app, s.html, signaturePng, `${d}/${m}/${y}`, { linkId: link.id, issuanceId: s.issuance.id, method: "DIGITAL" }, "CUSTOMER");
+    await recordSigned(tx, ctx, app.id, doc.id, "DIGITAL", today);
+    await notify(tx, ctx.now, {
+      recipientId: app.initiator_id,
+      kind: "OFFER_SIGNED",
+      title: `${app.ref}: the customer signed the offer letter`,
+      body: `The customer signed the offer letter online on ${formatDateOnly(today)}. The signed copy is on the request.`,
+      applicationId: app.id,
+      link: `/requests/${app.id}#closing-documents`,
+      dedupeKey: `offer-signed:${s.issuance.id}`,
+    });
+  });
 }

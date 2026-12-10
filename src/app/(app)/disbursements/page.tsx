@@ -6,7 +6,7 @@ import { requireRole } from "../../_lib/auth";
 import { db } from "@/server/db";
 import { cadOverview, type CadRow } from "@/server/domain/cad";
 import { BULK_PACKAGE_LIMIT } from "@/server/domain/document-centre";
-import { cutoffLabel, cutoffTime, processingDay } from "@/server/domain/cutoff";
+import { bankHolidays, cutoffLabel, cutoffTime, processingDay } from "@/server/domain/cutoff";
 import { CutoffForm } from "./CutoffForm";
 import { STAGE_LABELS, type Stage } from "@/server/domain/stages";
 import { formatDuration, formatLagos, fromLagos, lagosDate, lagosParts } from "@/server/time";
@@ -69,7 +69,7 @@ function DocsLink({ id, label }: { id: string; label: string }) {
   );
 }
 
-function Rows({ rows, now, cutoff }: { rows: CadRow[]; now: number; cutoff?: string }) {
+function Rows({ rows, now, cutoff, holidays = [] }: { rows: CadRow[]; now: number; cutoff?: string; holidays?: string[] }) {
   if (!rows.length) return <p className="muted">Nothing here.</p>;
   return (
     <BulkDownload ids={rows.map((r) => r.application_id)}>
@@ -87,12 +87,12 @@ function Rows({ rows, now, cutoff }: { rows: CadRow[]; now: number; cutoff?: str
               </span>
             </span>
             {cutoff && r.assigned_at && (() => {
-              // Shown only while the facility is waiting for a later business day (after the cutoff or a weekend).
-              const pd = processingDay(new Date(r.assigned_at), cutoff);
+              // Shown only while the facility is waiting for a later business day (after the cutoff, a weekend or a public holiday).
+              const pd = processingDay(new Date(r.assigned_at), cutoff, holidays);
               if (!pd.afterCutoff || pd.date <= lagosDate(new Date(now))) return null;
               const day = new Date(`${pd.date}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
               return (
-                <span className="badge badge-warn" title={`Ready after the ${cutoffLabel(cutoff)} cutoff or at a weekend`}>
+                <span className="badge badge-warn" title={`Ready after the ${cutoffLabel(cutoff)} cutoff, at a weekend or on a public holiday`}>
                   For {day} (after cutoff)
                 </span>
               );
@@ -113,6 +113,7 @@ function Rows({ rows, now, cutoff }: { rows: CadRow[]; now: number; cutoff?: str
 export default async function Disbursements({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
   const { session, roles } = await requireRole(["DISBURSEMENT_OFFICER_1", "DISBURSEMENT_OFFICER_2", "SUPER_ADMIN"]);
   const cutoff = await cutoffTime(db);
+  const holidays = await bankHolidays(db);
   const sp = await searchParams;
   const tab: Tab = (TABS.find(([k]) => k === sp.tab)?.[0] ?? "ready") as Tab;
   const now = new Date();
@@ -128,7 +129,7 @@ export default async function Disbursements({ searchParams }: { searchParams: Pr
   };
   return (
     <>
-      <PageHeader eyebrow="CAD" title="Disbursements" intro={`ARAF records postings made in core banking; it does not move funds. A facility counts as disbursed only once its transaction reference is recorded. Cutoff: ${cutoffLabel(cutoff)} Lagos time; a facility ready after the cutoff, or at a weekend, is for the next business day.`} />
+      <PageHeader eyebrow="CAD" title="Disbursements" intro={`ARAF records postings made in core banking; it does not move funds. A facility counts as disbursed only once its transaction reference is recorded. Cutoff: ${cutoffLabel(cutoff)} Lagos time; a facility ready after the cutoff, at a weekend or on a declared public holiday is for the next business day.`} />
       <TileRow label="Disbursement figures">
         <StatTile tone="yellow" icon={<ArrowRight />} label="Ready for disbursement" value={formatKobo(o.ready.kobo)} hint={`${o.ready.rows.length} facilit${o.ready.rows.length === 1 ? "y" : "ies"} checked by DO1, awaiting booking`} href="/disbursements?tab=ready" />
         <StatTile tone="blue" icon={<ShieldCheck />} label="Awaiting verification (DO1)" value={formatKobo(o.checking.kobo)} hint={`${o.checking.rows.length} facilit${o.checking.rows.length === 1 ? "y" : "ies"}`} href="/disbursements?tab=checking" />
@@ -149,8 +150,8 @@ export default async function Disbursements({ searchParams }: { searchParams: Pr
           </Link>
         ))}
       </nav>
-      {tab === "ready" && <Rows rows={o.ready.rows} now={now.getTime()} cutoff={cutoff} />}
-      {tab === "checking" && <Rows rows={o.checking.rows} now={now.getTime()} cutoff={cutoff} />}
+      {tab === "ready" && <Rows rows={o.ready.rows} now={now.getTime()} cutoff={cutoff} holidays={holidays} />}
+      {tab === "checking" && <Rows rows={o.checking.rows} now={now.getTime()} cutoff={cutoff} holidays={holidays} />}
       {tab === "processing" && <Rows rows={o.processing.rows} now={now.getTime()} />}
       {tab === "held" && <Rows rows={o.held.rows} now={now.getTime()} />}
       {tab === "failed" &&

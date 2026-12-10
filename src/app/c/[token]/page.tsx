@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import { baseCtx } from "../../_lib/auth";
 import { customerPackView } from "@/server/domain/customer-pack";
 import { DomainError } from "@/server/errors";
-import { SubmitPack, UploadSigned } from "./PackClient";
+import { SignOffer, SubmitPack, UploadSigned } from "./PackClient";
 import css from "./pack.module.css";
 
 export const metadata: Metadata = { title: "Your offer documents", robots: { index: false, follow: false }, referrer: "no-referrer" };
@@ -42,7 +42,8 @@ export default async function CustomerPack({ params }: { params: Promise<{ token
                 <p className={css.done}>Thank you. You submitted your signed documents. Your Relationship Manager will be in touch.</p>
               ) : v.open ? (
                 <ol className={css.steps}>
-                  <li>Download each document and read it carefully.</li>
+                  <li>Read the offer letter and sign it online, or download it, sign and upload it.</li>
+                  <li>Download the other documents and read them carefully.</li>
                   <li>Sign where indicated (the GSI form needs a passport photograph and a witness).</li>
                   <li>Upload a clear scan or photo of each signed document, then click Submit.</li>
                 </ol>
@@ -68,6 +69,7 @@ export default async function CustomerPack({ params }: { params: Promise<{ token
                     </a>
                     {v.open && !v.submittedAt && <UploadSigned token={token} kind={i.kind} label={i.label} done={!!i.signed} />}
                   </div>
+                  {i.signOnline && <SignOffer token={token} documentId={i.documentId} />}
                 </li>
               ))}
             </ul>

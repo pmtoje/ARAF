@@ -46,7 +46,7 @@ describe("approval verification", () => {
     await performTaskAction(ctx, full); // the same submission again (double click): returns the first result
     const r = await rows(id);
     expect(r).toHaveLength(1);
-    expect(r[0]).toMatchObject({ subject_kind: "APPLICATION", role: "TEAM_LEAD", stage: "TEAM_LEAD_REVIEW", decision: "RECOMMEND", checklist_id: "TL_CERTIFICATION", checklist_version: 1, outcome: "FIRST_CREDIT_REVIEW" });
+    expect(r[0]).toMatchObject({ subject_kind: "APPLICATION", role: "TEAM_LEAD", stage: "TEAM_LEAD_REVIEW", decision: "RECOMMEND", checklist_id: "TL_CERTIFICATION", checklist_version: 1, outcome: "UNIT_HEAD_REVIEW" });
     expect(r[0].items.map((i: { code: string }) => i.code)).toEqual(CHECKLISTS.TL_CERTIFICATION.items.map((i) => i.code));
     expect(r[0].version_id).toBeTruthy();
     expect((await db.query("SELECT details FROM audit_events WHERE action = 'APPROVAL_VERIFIED' AND application_id = $1", [id])).rows[0].details).toMatchObject({ checklist: "TL_CERTIFICATION", decision: "RECOMMEND" });
@@ -73,10 +73,13 @@ describe("approval verification", () => {
     const id = await vf();
     const t = await tlInput(id);
     await performTaskAction(t.ctx, await withVerification(t.input));
+    // The Unit Head approves before the CX reviewer (bank process flow, Dec 2026).
+    const uh = await openTaskOf(id);
+    await performTaskAction(await ctxFor(uh.email!), await withVerification({ taskId: uh.id, action: "APPROVE", idempotencyKey: randomUUID() }));
     await recordFinal(id);
     const cx = await openTaskOf(id);
     await performTaskAction(await ctxFor(cx.email!), await withVerification({ taskId: cx.id, action: "APPROVE", reason: "CX review: eligibility, documents and DSR verified.", idempotencyKey: randomUUID() }));
-    expect((await rows(id)).map((r) => r.checklist_id)).toEqual(["TL_CERTIFICATION", "CX_REVIEW"]);
+    expect((await rows(id)).map((r) => r.checklist_id)).toEqual(["TL_CERTIFICATION", "UNIT_HEAD", "CX_REVIEW"]);
   });
 
   it("re-checks authority at confirmation: a reviewer whose role was removed cannot complete it", async () => {

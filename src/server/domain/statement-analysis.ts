@@ -46,7 +46,7 @@ export interface AnalysisRow {
   status: AnalysisStatus;
   source: "PERICULUM" | "FIXTURE";
   vendor_environment: string;
-  initiated_by: string;
+  initiated_by: string | null;
   initiated_role: string;
   reason: string | null;
   statement_set_sha256: string;
@@ -122,6 +122,21 @@ export async function startStatementAnalysis(ctx: Ctx, appId: string, input: Sta
   const res = await withTx(async (tx) => {
     const app = await lockApp(tx, appId);
     const who = await requireAnalyst(tx, ctx, appId);
+    return queueAnalysis(tx, ctx, app, who, input);
+  });
+  return res;
+}
+
+/** Who starts an analysis: the assigned credit reviewer, or ARAF Intelligence (staffId null) at submission. */
+interface Starter {
+  staffId: string | null;
+  role: string;
+  stage: string | null;
+}
+
+async function queueAnalysis(tx: Tx, ctx: Ctx, app: Awaited<ReturnType<typeof lockApp>>, who: Starter, input: StartInput) {
+  const appId = app.id;
+  {
     const docs = (
       await tx.query<{ id: string; filename: string; sha256: string; size_bytes: string; mime_type: string }>(
         `SELECT id, filename, sha256, size_bytes::text, mime_type FROM documents
@@ -231,8 +246,20 @@ export async function startStatementAnalysis(ctx: Ctx, appId: string, input: Sta
     });
     const status = await rollUp(tx, analysis.id, ctx.now);
     return { id: analysis.id, version, status, reused: false, alreadyRunning: false };
-  });
-  return res;
+  }
+}
+
+/**
+ * ARAF Intelligence starts the statement analysis itself when the RM submits (no staff member). Returns PENDING when an
+ * analysis is queued or already running, DONE when a completed analysis of the same statements exists, or
+ * NOT_AVAILABLE (Periculum is off or there is no bank statement).
+ */
+export async function autoStartAnalysis(tx: Tx, ctx: Ctx, app: Awaited<ReturnType<typeof lockApp>>): Promise<"PENDING" | "DONE" | "NOT_AVAILABLE"> {
+  if (!(await periculumReadiness()).ready) return "NOT_AVAILABLE";
+  const has = await tx.query("SELECT 1 FROM documents WHERE application_id = $1 AND category = 'BANK_STATEMENT' AND superseded_at IS NULL AND scan_status = 'CLEAN' AND purged_at IS NULL LIMIT 1", [app.id]);
+  if (!has.rowCount) return "NOT_AVAILABLE";
+  const r = await queueAnalysis(tx, ctx, app, { staffId: null, role: "ARAF_INTELLIGENCE", stage: app.stage }, {});
+  return r.status === "COMPLETED" ? "DONE" : ["QUEUED", "PROCESSING", "PARTIALLY_COMPLETED"].includes(r.status) ? "PENDING" : "NOT_AVAILABLE";
 }
 
 /** Retry the statements that failed or need verification (e.g. after a password is supplied). */
@@ -336,6 +363,11 @@ async function rollUp(tx: Tx, analysisId: string, now: Date): Promise<AnalysisSt
       REQUIRES_VERIFICATION: `${counts.requiresVerification} statement(s) need your attention before the assessment can be relied on.`,
       FAILED: "No statement could be analysed.",
     };
+    // Started by ARAF Intelligence (no staff member): the auto-review takes the result and tells the RM.
+    if (!a.initiated_by) {
+      await (await import("./intelligence-review")).reviewAfterAnalysis(tx, a.application_id, now);
+      return next;
+    }
     await notify(tx, now, {
       recipientId: a.initiated_by,
       kind: "STATEMENT_ANALYSIS",

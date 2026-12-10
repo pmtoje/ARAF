@@ -198,7 +198,7 @@ describe("workflow governance (§27, §28)", () => {
   it("not mandatory by default: existing products approve exactly as before", async () => {
     const c = await caseAtCreditReview();
     await finalOn({ ...c, a: null as never, r: { income: { annualKobo: null, monthlyKobo: N(1_000_000) }, requested: { principalKobo: N(2_000_000), tenorMonths: 12 } } as Recommendation });
-    await act(c.id, "APPROVE");
+    await act(c.id, "APPROVE", { reason: "Credit review: eligibility, documents and DSR verified." });
     expect((await openTaskOf(c.id)).stage).not.toBe("FIRST_CREDIT_REVIEW");
   });
 
@@ -206,12 +206,12 @@ describe("workflow governance (§27, §28)", () => {
     await useConfig(true);
     const c = await caseAtCreditReview();
     await finalOn({ ...c, a: null as never, r: { income: { annualKobo: null, monthlyKobo: N(1_000_000) }, requested: { principalKobo: N(2_000_000), tenorMonths: 12 } } as Recommendation }).catch(() => undefined);
-    await expect(act(c.id, "APPROVE")).rejects.toMatchObject({ code: "GATE", message: expect.stringMatching(/current financial assessment is required/) });
+    await expect(act(c.id, "APPROVE", { reason: "Credit review: eligibility, documents and DSR verified." })).rejects.toMatchObject({ code: "GATE", message: expect.stringMatching(/current financial assessment is required/) });
     await startStatementAnalysis(c.analyst, c.id);
     await runWorker();
     const a = (await currentAnalysis(db, c.id))!;
     await finalOn({ ...c, a, r: (await savedRecommendation(db, a.id))! });
-    await act(c.id, "APPROVE");
+    await act(c.id, "APPROVE", { reason: "Credit review: eligibility, documents and DSR verified." });
     const row = (await db.query("SELECT relied_on_at, relied_on_task_id FROM fi_analyses WHERE id = $1", [a.id])).rows[0];
     expect(row.relied_on_at).not.toBeNull();
     expect(row.relied_on_task_id).not.toBeNull();
@@ -235,7 +235,7 @@ describe("workflow governance (§27, §28)", () => {
     await decideException(await ctxFor(uh), (ex as { id: string }).id, true, "Approved: outage confirmed with Periculum.");
     await finalOn({ ...c, a: null as never, r: { income: { annualKobo: null, monthlyKobo: N(1_000_000) }, requested: { principalKobo: N(2_000_000), tenorMonths: 12 } } as Recommendation });
     expect((await reviewsFor(db, c.id))[0]).toMatchObject({ kind: "MANUAL", analysis_id: null });
-    await act(c.id, "APPROVE");
+    await act(c.id, "APPROVE", { reason: "Credit review: eligibility, documents and DSR verified." });
     expect(await events(c.id)).toContain("MANUAL_FINANCIAL_ASSESSMENT_RECORDED");
   });
 });

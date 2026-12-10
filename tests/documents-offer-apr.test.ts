@@ -60,9 +60,11 @@ describe("shared case documents", () => {
         }
       }),
     );
+    await db.query("UPDATE role_assignments SET active = false WHERE role = 'CX_CREDIT_REVIEWER'"); // this test's reviewer is the only one
     const cx = (await db.query("INSERT INTO staff (email, full_name, region, business_unit, status) VALUES ('cx.docs@altbank.ng','CX Docs','LAGOS','Credit','ACTIVE') RETURNING id")).rows[0].id;
     await db.query("INSERT INTO role_assignments (staff_id, role, active) VALUES ($1,'CX_CREDIT_REVIEWER',true)", [cx]);
     const id = await createRetailCase({ channel: "TL", product: "VENDOR_FINANCING", profile: "BUSINESS_OWNER", amountKobo: NAIRA(2_000_000), tenorMonths: 12, incomeBasisKobo: NAIRA(10_000_000), proposedMonthlyKobo: NAIRA(200_000) });
+    await act(id, "APPROVE", {}); // Unit Head first (bank process flow, Dec 2026)
     expect(await openTaskOf(id)).toMatchObject({ stage: "FIRST_CREDIT_REVIEW", email: "cx.docs@altbank.ng" });
     const statement = (await listDocuments(db, id)).find((d) => d.category === "BANK_STATEMENT")!;
     const read = await readDocumentForActor(await ctxFor("cx.docs@altbank.ng"), statement.id, "download");

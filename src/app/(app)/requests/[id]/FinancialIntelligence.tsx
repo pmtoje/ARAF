@@ -127,7 +127,7 @@ function StaleBanner({ s }: { s: FiState }) {
 }
 
 /** Before analysis: what is on file (brief §7). Coverage comes from the upload; bank and account appear after analysis. */
-function StatementsOnFile({ c }: { c: Case }) {
+function StatementsOnFile({ c, link }: { c: Case; link: Link }) {
   const docs = c.documents.filter((d) => !d.superseded_at && d.category === "BANK_STATEMENT");
   if (!docs.length) return null;
   return (
@@ -143,7 +143,9 @@ function StatementsOnFile({ c }: { c: Case }) {
         <tbody>
           {docs.map((d) => (
             <tr key={d.id}>
-              <td>{d.filename}</td>
+              <td>
+                {d.scan_status === "CLEAN" && !d.purged_at ? <a href={link(d.id, "download")}>{d.filename}</a> : d.filename}
+              </td>
               <td className="small">{d.meta?.coverageFrom && d.meta?.coverageTo ? `${d.meta.coverageFrom} to ${d.meta.coverageTo}` : "Not stated"}</td>
               <td>
                 <span className={`badge ${d.scan_status === "CLEAN" ? "badge-green" : d.scan_status === "REJECTED" ? "badge-red" : "badge-warn"}`}>{d.scan_status === "CLEAN" ? "Ready" : label(d.scan_status)}</span>
@@ -289,7 +291,7 @@ function RiskReportView({ a, s, r, risk, link, canRerun }: { a: AnalysisRow; s: 
           </p>
           <p className={rs.sysMeta}>
             <span>
-              Started by <b>{ROLE_LABELS[a.initiated_role as Role] ?? a.initiated_role}</b> {formatLagos(a.created_at)}
+              Started by <b>{a.initiated_role === "ARAF_INTELLIGENCE" ? "ARAF Intelligence (on submission)" : ROLE_LABELS[a.initiated_role as Role] ?? a.initiated_role}</b> {formatLagos(a.created_at)}
             </span>
             {a.completed_at && (
               <span>
@@ -702,7 +704,7 @@ function PrimarySummary({ r }: { r: Recommendation }) {
   );
 }
 
-function Breakdown({ fi, statements }: { fi: FinancialIntelligence | null; statements: StatementRow[] }) {
+function Breakdown({ fi, statements, link }: { fi: FinancialIntelligence | null; statements: StatementRow[]; link: Link }) {
   return (
     <>
       <div className="table-wrap">
@@ -717,7 +719,7 @@ function Breakdown({ fi, statements }: { fi: FinancialIntelligence | null; state
           <tbody>
             {statements.map((s) => (
               <tr key={s.id}>
-                <td>{s.filename}</td>
+                <td><a href={link(s.document_id, "download")}>{s.filename}</a></td>
                 <td>
                   <span className={`badge ${s.status === "PROCESSED" || s.status === "REUSED" ? "badge-green" : s.status === "FAILED" || s.status === "REQUIRES_VERIFICATION" ? "badge-red" : ""}`}>{STATEMENT_LABEL[s.status] ?? s.status}</span>
                 </td>
@@ -930,7 +932,7 @@ export async function FinancialIntelligenceTab({ c, s, link }: { c: Case; s: FiS
             ? `${docs.length} bank statement${docs.length === 1 ? "" : "s"} on file. Not analysed yet.`
             : "No bank statement is on file yet. Analysis needs at least one PDF bank statement."}
         </p>
-        <StatementsOnFile c={c} />
+        <StatementsOnFile c={c} link={link} />
         {s.isAnalyst ? (
           ready.ready ? (
             docs.length > 0 && (
@@ -1028,7 +1030,7 @@ export async function FinancialIntelligenceTab({ c, s, link }: { c: Case; s: FiS
           </More>
         )}
         <More title="Statements and accounts" meta={`${s.statements.length} file${s.statements.length === 1 ? "" : "s"}${fiData ? ` · ${fiData.accounts.length} account${fiData.accounts.length === 1 ? "" : "s"}` : ""}`}>
-          <Breakdown fi={fiData} statements={s.statements} />
+          <Breakdown fi={fiData} statements={s.statements} link={link} />
         </More>
         {fiData && fiData.months.length > 1 && (
           <More title="Monthly trend" meta={`${fiData.months.length} months`}>

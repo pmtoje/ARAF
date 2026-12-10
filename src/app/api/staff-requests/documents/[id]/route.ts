@@ -5,6 +5,7 @@ import { lookupSession, SESSION_COOKIE } from "@/server/auth/session";
 import { readStaffDocument } from "@/server/staff/documents";
 import { verifyStaffDocLink } from "@/server/staff/views";
 import { DomainError } from "@/server/errors";
+import { contentDisposition } from "@/lib/download";
 
 /** Staff financing document preview/download: live session + signed link bound to user and session; access re-checked. */
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -22,7 +23,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     const { doc, data } = await readStaffDocument(ctx, id, mode);
     const headers: Record<string, string> = {
       "Content-Type": doc.mime_type === "text/html" ? "text/html; charset=utf-8" : doc.mime_type,
-      "Content-Disposition": `${mode === "download" ? "attachment" : "inline"}; filename="${doc.filename.replace(/"/g, "")}"`,
+      "Content-Disposition": contentDisposition(doc.filename, mode === "download" ? "attachment" : "inline"),
       "Cache-Control": "private, no-store",
       "X-Content-Type-Options": "nosniff",
       "X-Frame-Options": "SAMEORIGIN",

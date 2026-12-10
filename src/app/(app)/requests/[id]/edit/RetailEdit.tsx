@@ -1,6 +1,6 @@
 import { db } from "@/server/db";
 import { getCase } from "@/server/domain/views";
-import { CATEGORY_LABEL, RETAIL_UPLOADABLE_BY_STAGE, ASSIGNED_RM_UPLOADS, signDocumentLink } from "@/server/domain/documents";
+import { CATEGORY_LABEL, docLabel, RETAIL_UPLOADABLE_BY_STAGE, ASSIGNED_RM_UPLOADS, signDocumentLink } from "@/server/domain/documents";
 import { retailReadiness, PROPOSAL_FIELDS, loadRetailState } from "@/server/domain/retail";
 import { INSURANCE_LABELS, RATE_CONVENTION_LABELS, structureLabel, PROFILE_LABELS, DSR_DENOMINATOR_LABELS, ANNUAL_DENOMINATORS, roleLabel, type CustomerProfile } from "@/server/domain/products";
 import { vendorOptions, searchInstitutions } from "@/server/domain/vendors";
@@ -11,8 +11,10 @@ import { formatLagos } from "@/server/time";
 import { STAGE_LABELS, type Stage } from "@/server/domain/stages";
 import { PageHeader } from "@/components/PageHeader";
 import { UploadPanel } from "@/components/UploadPanel";
+import { OtherDocuments } from "@/components/OtherDocuments";
 import { DeleteDocumentButton } from "@/components/DeleteDocumentButton";
 import { RetailDraftForm } from "./RetailDraftForm";
+import { insuranceSettings } from "@/server/domain/insurance";
 import { BeneficiaryProposalForm, ExceptionRequestForm, ProposalForm } from "./RetailSideForms";
 
 type Case = Awaited<ReturnType<typeof getCase>>;
@@ -38,7 +40,8 @@ export async function RetailEdit({ c, staffId, sessionId, mode }: { c: Case; sta
   const canWriteProposal = responsibleRm === staffId;
   const uploadCats = mode === "ASSIGNED_RM" ? ASSIGNED_RM_UPLOADS : (RETAIL_UPLOADABLE_BY_STAGE[myTask ? "INITIATOR_CORRECTION" : "DRAFT"] ?? []);
   const required = new Set(readiness.matrix.map((m) => m.code));
-  const orderedCats = [...uploadCats].sort((a, b) => Number(required.has(b)) - Number(required.has(a)));
+  const otherDocs = uploadCats.includes("SUPPORTING");
+  const orderedCats = uploadCats.filter((x) => x !== "SUPPORTING").sort((a, b) => Number(required.has(b)) - Number(required.has(a)));
   const header = (
     <PageHeader
       crumbs={[{ href: "/requests", label: "View Progress" }, { href: `/requests/${app.id}`, label: app.ref }, { label: app.stage === "DRAFT" ? "Draft" : "Correction" }]}
@@ -51,6 +54,7 @@ export async function RetailEdit({ c, staffId, sessionId, mode }: { c: Case; sta
     <section className="card" aria-labelledby="h-up">
       <h2 id="h-up">Upload documents</h2>
       <UploadPanel applicationId={app.id} categories={orderedCats.map((x) => ({ code: x, label: `${CATEGORY_LABEL[x]}${required.has(x) ? " (required)" : ""}` }))} withMeta />
+      {otherDocs && <OtherDocuments applicationId={app.id} />}
       <p className="small muted" style={{ marginBottom: 0 }}>
         Upload a replacement directly — earlier versions are kept as superseded, so you do not need to delete them. You can remove a file uploaded in error before the request is submitted.
       </p>
@@ -58,7 +62,7 @@ export async function RetailEdit({ c, staffId, sessionId, mode }: { c: Case; sta
         <ul className="doc-list small">
           {docs.map((d) => (
             <li key={d.id}>
-              <a href={signDocumentLink(d.id, staffId, sessionId, "download")}>{CATEGORY_LABEL[d.category]}</a> · {d.filename} (v{d.version_no})
+              <a href={signDocumentLink(d.id, staffId, sessionId, "download")}>{docLabel(d)}</a> · {d.filename} (v{d.version_no})
               {d.meta?.photoCategory ? ` · ${d.meta.photoCategory.replace(/_/g, " ").toLowerCase()}` : ""}
               {d.meta?.coverageFrom ? ` · ${d.meta.coverageFrom} to ${d.meta.coverageTo}` : ""}
               {d.scan_status === "QUARANTINED" && <span className="badge badge-warn">Quarantined</span>}
@@ -116,10 +120,12 @@ export async function RetailEdit({ c, staffId, sessionId, mode }: { c: Case; sta
   const credit = await retailCreditStatus(db, app.id, now);
   const lowScores = await currentLowScores(db, app.id, now);
   const openExc = await openCreditException(db, app.id);
+  const ins = await insuranceSettings(db);
   return (
     <>
       {header}
       <RetailDraftForm
+        insuranceBp={ins?.enabled ? ins.total_bp : null}
         applicationId={app.id}
         taskId={myTask?.id ?? ""}
         ref_={app.ref}

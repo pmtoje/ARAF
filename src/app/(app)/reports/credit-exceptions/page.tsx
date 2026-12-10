@@ -10,7 +10,7 @@ export const metadata = { title: "Credit score exceptions" };
 const STATUS: Record<string, string> = { PENDING_REVIEW: "Pending review", APPROVED: "Approved", DECLINED: "Declined", WITHDRAWN: "Withdrawn", SUPERSEDED: "Superseded" };
 
 export default async function CreditExceptions() {
-  await requireRole(["SUPER_ADMIN", "UNIT_HEAD", "TEAM_LEAD", "DIVISIONAL_HEAD", "EXECUTIVE_VIEW", "REPORTING_ADMIN"]);
+  await requireRole(["SUPER_ADMIN", "UNIT_HEAD", "UNIT_HEAD_PAYMENTS_COLLECTIONS", "TEAM_LEAD", "DIVISIONAL_HEAD", "EXECUTIVE_VIEW", "REPORTING_ADMIN"]);
   const r = await creditExceptionReport(db);
   const tiles: [string, number][] = [
     ["Low-score exceptions", r.total],

@@ -122,6 +122,25 @@ describe("SeedFi Proceed with Reason for Fair and Fail", () => {
     expect((await app(id)).stage).toBe("INITIATOR_CORRECTION");
   });
 
+  it("after a non-concurring return the reviewer can concur once the RM has reworked and resubmitted", async () => {
+    const id = await submittedWith(500);
+    const t0 = await openTaskOf(id);
+    await acknowledgeCreditException(await ctxFor(t0.email!), id, { acknowledged: true, recommendation: "RETURN", remarks: "The arrears are not evidenced; the RM should obtain proof." });
+    await act(id, "RETURN", { reason: "Not concurring with the reason: obtain evidence that the arrears were settled." });
+    expect((await app(id)).stage).toBe("INITIATOR_CORRECTION");
+    // The RM records fresh evidence and resubmits the request.
+    const rm = await ctxFor(RM);
+    await proceedWithReason(rm, id, "Proof that the reported arrears were settled is attached; the inflows remain steady.", (q) => currentLowScores(q, id, rm.now));
+    await act(id, "RESUBMIT");
+    const t1 = await openTaskOf(id);
+    expect(t1.stage).toBe("TEAM_LEAD_REVIEW");
+    // The earlier "do not concur" was cleared on rework, so the reviewer can now concur and move the request on.
+    expect((await creditExceptionFor(db, id))?.tl_ack_at).toBeNull();
+    await acknowledgeCreditException(await ctxFor(t1.email!), id, { acknowledged: true, recommendation: "PROCEED", remarks: "Fresh evidence reviewed; the arrears were settled." });
+    await act(id, "RECOMMEND", TL_DECISION);
+    expect((await app(id)).stage).not.toBe("TEAM_LEAD_REVIEW");
+  });
+
   it("a non-concurring decline cannot be approved either", async () => {
     const id = await submittedWith(500);
     const t = await openTaskOf(id);

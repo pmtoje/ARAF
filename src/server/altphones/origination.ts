@@ -9,7 +9,7 @@
  * Payments are only ever marked successful from a Paystack verification of the exact reference,
  * amount and currency; webhooks are re-verified through the API before they change anything.
  */
-import { overPlatformMax, PLATFORM_MAX_MESSAGE } from "@/lib/limits";
+import { atOrOverRetailMax, BELOW_MAX_MESSAGE, overPlatformMax, PLATFORM_MAX_MESSAGE } from "@/lib/limits";
 import { pinSaleWorkflow, nextSaleStatus, saleRoute } from "./route";
 import { randomUUID } from "node:crypto";
 import { otherFacilities } from "./repayments";
@@ -405,6 +405,7 @@ export async function requestPayment(ctx: Ctx, id: string, p: { lockVersion?: nu
           if (missing.length) throw gate(`Credit sales are not available: ${missing.join(" ")}`);
           const t = termsFor(s, app.tenure_months)!;
           if (overPlatformMax(t.financedKobo) || overPlatformMax(t.priceKobo)) throw gate(PLATFORM_MAX_MESSAGE);
+          if (atOrOverRetailMax(t.financedKobo)) throw gate(BELOW_MAX_MESSAGE);
           Object.assign(set, {
             price_kobo: t.priceKobo,
             down_payment_kobo: t.downPaymentKobo,

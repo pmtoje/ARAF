@@ -33,6 +33,14 @@ const EXPLAIN: Record<SwitchKey, { on: string[]; off: string[] }> = {
     ],
     off: ["No document is sent to the AI provider (current behaviour).", "Readings already made are kept but hidden."],
   },
+  ARAF_AUTO_REVIEW: {
+    on: [
+      "Each retail request is reviewed as soon as the RM submits it: SeedFi, affordability and product policy, duplicates, and Automatic Statement Analysis (Periculum), which ARAF starts itself.",
+      "Go: the request carries on. Justify: the RM explains each flagged point before the reviewer can move it on. Fix: it is returned to the RM to correct, or the RM asks the Unit Head for an exception.",
+      "The verdict appears within minutes; when Periculum finishes later, the review is updated.",
+    ],
+    off: ["No automatic review: requests go straight to their first reviewer (earlier behaviour).", "Reviews, answers and exceptions already recorded are kept."],
+  },
   REPAYMENT_TRACKER: {
     on: ["Leadership, credit and collections see Repayment monitoring (manual entries only while core banking is not connected)."],
     off: ["Only Super Admins see Repayment monitoring."],

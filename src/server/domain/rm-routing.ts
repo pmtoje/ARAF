@@ -21,9 +21,9 @@ export type Segment = keyof typeof SEGMENTS;
 export const DBC_REGIONS = { SOUTH_WEST: "South & West", NORTH: "North" } as const;
 export type DbcRegion = keyof typeof DBC_REGIONS;
 export const ROUTING_KEYS = {
-  DBC_UNIT_HEAD_SOUTH_WEST: "DBC Unit Head — South & West",
-  DBC_UNIT_HEAD_NORTH: "DBC Unit Head — North",
-  ECOMMERCE_UNIT_HEAD: "E-commerce Unit Head (Non-DBC route)",
+  DBC_UNIT_HEAD_SOUTH_WEST: "DBC Unit Head — South & West (retail)",
+  DBC_UNIT_HEAD_NORTH: "DBC Unit Head — North (retail)",
+  ECOMMERCE_UNIT_HEAD: "E-commerce Unit Head (retail, Non-DBC)",
 } as const;
 export type RoutingKey = keyof typeof ROUTING_KEYS;
 const isKey = (k: string): k is RoutingKey => k in ROUTING_KEYS;
@@ -106,7 +106,7 @@ export async function setRoutingAssignment(ctx: Ctx, p: { key: string; staffId: 
   if (p.reason.trim().length < 10) throw invalid("Give a reason (at least 10 characters).", { reason: "Give a reason." });
   await withTx(async (tx) => {
     if (!(await holdsRole(tx, actor.staffId, "SUPER_ADMIN"))) throw forbidden();
-    if (p.staffId && !(await activeHolder(tx, p.staffId, "UNIT_HEAD"))) throw invalid("The chosen person must be an active holder of the Unit Head (credit approval) role.");
+    if (p.staffId && !(await activeHolder(tx, p.staffId, "UNIT_HEAD"))) throw invalid("The chosen person must be an active holder of the Unit Head – Retail Sales role.");
     const before = await routingAssignment(tx, p.key as RoutingKey);
     if (p.staffId)
       await tx.query(

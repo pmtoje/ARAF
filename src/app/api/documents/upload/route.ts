@@ -37,6 +37,7 @@ export async function POST(req: NextRequest) {
         photoCategory: String(fd.get("photoCategory") ?? ""),
         coverageFrom: String(fd.get("coverageFrom") ?? ""),
         coverageTo: String(fd.get("coverageTo") ?? ""),
+        description: String(fd.get("description") ?? ""),
       },
     });
     if (res.scanStatus === "REJECTED") return NextResponse.json({ ok: false, error: "The file failed the malware scan and was quarantined. It will not be used." }, { status: 422 });

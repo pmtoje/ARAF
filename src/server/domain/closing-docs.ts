@@ -25,6 +25,7 @@ import { config } from "../config";
 import { forbidden, invalid } from "../errors";
 import { holdsRole } from "./access";
 import { customerPackUrl, issueCustomerLink, LINK_TTL_DAYS, unitHeadFor } from "./customer-pack";
+import { currentIssuance, markQueued, recordIssuance } from "./offer-issuance";
 
 export const CLOSING_KINDS = ["OFFER", "GSI", "REMITA_SETUP"] as const;
 export type ClosingKind = (typeof CLOSING_KINDS)[number];
@@ -91,7 +92,7 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
  * and the other documents are ready, so the customer receives them together; documents prepared again later (e.g. after
  * the repayment account changes) follow in an update. Without a customer e-mail the initiator is told to hand them over.
  */
-export async function sendCustomerPack(appId: string, now = new Date()): Promise<boolean> {
+export async function sendCustomerPack(appId: string, now = new Date(), opts: { resendBy?: string } = {}): Promise<boolean> {
   return withTx(async (tx) => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const app = (await tx.query<Record<string, any>>("SELECT * FROM applications WHERE id = $1 FOR UPDATE", [appId])).rows[0];
@@ -108,13 +109,20 @@ export async function sendCustomerPack(appId: string, now = new Date()): Promise
     const since = setting.customer_email_enabled_at ?? new Date(0);
     const offer = rows.find((r) => r.kind === "OFFER");
     if (!offer || offer.status !== "GENERATED" || new Date(offer.updated_at) < since) return false;
+    // The offer letter goes only once it has passed its checks (a held letter waits for the issue to be resolved).
+    const issuance = await currentIssuance(tx, appId);
+    const offerSendable = !!issuance && issuance.check_status === "READY" && !issuance.signed_at;
+    const resend = !!opts.resendBy;
+    if (resend && !offerSendable) return false;
     const unsent = rows
-      .filter((r) => r.status === "GENERATED" && r.document_id && !r.customer_sent_at && new Date(r.updated_at) >= since)
+      .filter((r) => r.status === "GENERATED" && r.document_id && (resend || (!r.customer_sent_at && new Date(r.updated_at) >= since)))
+      // A held, signed or missing offer letter is never e-mailed; the other documents still can be (after the letter went).
+      .filter((r) => (r.kind === "OFFER" ? offerSendable : !!offer.customer_sent_at || resend))
       .sort((a, b) => CLOSING_KINDS.indexOf(a.kind) - CLOSING_KINDS.indexOf(b.kind)); // offer letter first
     if (!unsent.length) return false;
-    const firstSend = !offer.customer_sent_at;
-    // Send together: hold the first e-mail while a document still waits for something the initiator can supply.
-    if (firstSend && rows.some((r) => r.status !== "GENERATED" && !String(r.detail ?? "").startsWith("CORPORATE_GSI"))) return false;
+    const firstSend = !offer.customer_sent_at || resend;
+    // The offer letter goes as soon as it passes its checks (Dec 2026); documents still waiting for the repayment
+    // account (GSI, Remita) follow in an update e-mail when they are ready.
     const ctx = systemCtx(now);
     const v = (await tx.query("SELECT data FROM application_versions WHERE id = $1", [app.current_version_id])).rows[0]?.data ?? {};
     const email = String(v.email ?? "").trim().toLowerCase();
@@ -152,7 +160,8 @@ export async function sendCustomerPack(appId: string, now = new Date()): Promise
       "",
       "Sign and return online:",
       `  ${customerPackUrl(token)}`,
-      "  Open the link, download the documents, upload a signed copy of each and click Submit.",
+      "  Open the link to read and sign the offer letter online (or download it, sign it and upload the signed copy),",
+      "  upload a signed copy of any other document, and click Submit.",
       `  The link is personal to you and works for ${LINK_TTL_DAYS} days. Do not forward it.`,
       "",
       `You can also return the signed documents to your Relationship Manager${rm ? `, ${rm.full_name} (${rm.email})` : ""}.`,
@@ -161,9 +170,9 @@ export async function sendCustomerPack(appId: string, now = new Date()): Promise
       "",
       "The Alternative Bank",
     ];
-    await enqueueEmail(tx, now, {
+    const queued = await enqueueEmail(tx, now, {
       kind: "CUSTOMER_CLOSING_PACK",
-      dedupeKey: `customer-pack:${appId}:${unsent.map((r) => r.document_id).sort().join(",")}`,
+      dedupeKey: `customer-pack:${appId}:${unsent.map((r) => r.document_id).sort().join(",")}${resend ? `:resend:${now.getTime()}` : ""}`,
       applicationId: appId,
       to: [email],
       cc: [...new Set([rm?.email, uh?.email].filter((x): x is string => !!x))],
@@ -172,6 +181,13 @@ export async function sendCustomerPack(appId: string, now = new Date()): Promise
       attachmentDocumentIds: unsent.map((r) => r.document_id!),
     });
     await tx.query("UPDATE document_generation SET customer_sent_at = $3 WHERE application_id = $1 AND version_id = $2 AND kind = ANY($4)", [appId, app.current_version_id, now, unsent.map((r) => r.kind)]);
+    if (issuance && unsent.some((r) => r.kind === "OFFER")) {
+      await markQueued(tx, issuance.id, queued.id, email, now);
+      if (resend) {
+        await tx.query("UPDATE offer_issuances SET resend_count = resend_count + 1 WHERE id = $1", [issuance.id]);
+        await audit(tx, ctx, { action: "OFFER_RESENT", applicationId: appId, documentId: issuance.document_id, details: { issuanceId: issuance.id, by: opts.resendBy } });
+      }
+    }
     await audit(tx, ctx, { action: "CUSTOMER_PACK_SENT", applicationId: appId, stage: app.stage, details: { documents: unsent.map((r) => ({ kind: r.kind, documentId: r.document_id })), update: !firstSend } });
     await notify(tx, now, {
       recipientId: app.initiator_id,
@@ -317,19 +333,28 @@ async function produceOffer(tx: Tx, ctx: Ctx, app: Record<string, any>): Promise
       [app.id, app.current_version_id],
     )
   ).rows[0];
-  if (existing) return existing.id;
+  if (existing) {
+    const d = (await tx.query<{ version_no: number; template_id: string | null; template_version: number | null }>("SELECT version_no, template_id, template_version FROM documents WHERE id = $1", [existing.id])).rows[0];
+    await recordIssuance(tx, ctx, app, { id: existing.id, version: d.version_no, templateId: d.template_id, templateVersion: d.template_version });
+    return existing.id;
+  }
   if (app.workflow === "RETAIL") {
     const tpl = await retailTemplate(tx, app.product_code, app.financing_structure);
     if (!tpl || !tpl.production_approved) {
       throw new Waiting("TEMPLATE", `No bank-approved offer template is active for ${app.product_label ?? app.product_code}${app.financing_structure ? ` (${app.financing_structure})` : ""}.`);
     }
     if (!(await approvedRetailAssessment(tx, app.id))) throw new Waiting("ASSESSMENT", "No approved final assessment is on record yet.");
-    return (await renderRetailOffer(tx, ctx, app, app.initiator_role)).documentId;
+    const out = await renderRetailOffer(tx, ctx, app, app.initiator_role);
+    await recordIssuance(tx, ctx, app, { id: out.documentId, version: out.documentVersion, templateId: out.templateId, templateVersion: out.templateVersion, templateBody: out.templateBody, filled: out.filled });
+    return out.documentId;
   }
   const tpl = await activeTemplate(tx, app.applicant_type);
   if (!tpl || (config.isProduction && !tpl.production_approved)) throw new Waiting("TEMPLATE", `No bank-approved WakeelBoost offer template is active for ${String(app.applicant_type).toLowerCase()} applicants.`);
   if (!(await approvedAssessment(tx, app.id))) throw new Waiting("ASSESSMENT", "No approved credit assessment is on record yet.");
-  return (await renderWakeelOffer(tx, ctx, app, app.initiator_role)).documentId;
+  const w = await renderWakeelOffer(tx, ctx, app, app.initiator_role);
+  const wd = (await tx.query<{ version_no: number }>("SELECT version_no FROM documents WHERE id = $1", [w.documentId])).rows[0];
+  await recordIssuance(tx, ctx, app, { id: w.documentId, version: wd.version_no, templateId: null, templateVersion: w.templateVersion });
+  return w.documentId;
 }
 
 // ─────────────────────────── values ───────────────────────────

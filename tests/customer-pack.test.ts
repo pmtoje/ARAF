@@ -30,8 +30,10 @@ async function packSent() {
   await driveCredit(id);
   await generateClosingDocuments(id);
   await saveRepaymentAccount(await ctxFor(RM), id, { bankName: "Access Bank Plc", accountNumber: "0123456789", accountName: "Amina Bello", branch: "Yaba", townCity: "Lagos" });
-  const [m] = await mails(id);
-  return { id, mail: m, token: tokenIn(m.body_text) };
+  // the offer goes first; the GSI and Remita follow with a new link that replaces the first
+  const all = await mails(id);
+  const m = all[all.length - 1];
+  return { id, mail: m, sent: all.length, token: tokenIn(m.body_text) };
 }
 
 describe("customer signs and returns the pack online", () => {
@@ -76,13 +78,13 @@ describe("customer signs and returns the pack online", () => {
   });
 
   it("an unknown link shows nothing; a re-sent pack replaces the link; the link closes when the pack moves on", async () => {
-    const { id, token } = await packSent();
+    const { id, token, sent } = await packSent();
     expect(await customerPackView(customer(), "x".repeat(43))).toBeNull();
     // The repayment account changes: updated documents are re-sent with a new link; the first one is closed.
     await saveRepaymentAccount(await ctxFor(RM), id, { bankName: "Zenith Bank Plc", accountNumber: "1234567890", accountName: "Amina Bello", branch: "", townCity: "Lagos" });
     const m = await mails(id);
-    expect(m).toHaveLength(2);
-    const token2 = tokenIn(m[1].body_text);
+    expect(m).toHaveLength(sent + 1);
+    const token2 = tokenIn(m[sent].body_text);
     expect(token2).not.toBe(token);
     expect((await customerPackView(customer(), token))!.open).toBe(false);
     await expect(uploadCustomerSigned(customer(), token, "OFFER", "s.pdf", makePdf("s"))).rejects.toThrow(/newer link/);

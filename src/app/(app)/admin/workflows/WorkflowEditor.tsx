@@ -50,7 +50,7 @@ const ORIGINATORS: Record<Family, { v: string; l: string }[]> = {
   RETAIL: [
     { v: "RM", l: "Relationship Manager" },
     { v: "TEAM_LEAD", l: "Team Lead" },
-    { v: "UNIT_HEAD", l: "Unit Head" },
+    { v: "UNIT_HEAD", l: "Unit Head – Retail Sales" },
     { v: "DELIGHT_OFFICER", l: "Delight Officer (requests started before the channel was retired)" },
   ],
   WAKEELBOOST: [

@@ -1,11 +1,13 @@
-import { Search, GitBranch, Smartphone, Boxes, ClipboardCheck, BadgeCent, ListChecks, Settings2, BookUser, Building2, Gauge, Landmark, MapPin, PackageCheck, ShieldAlert, Timer, Wallet, Percent, BarChart3, BookCheck, ClipboardList, FilePlus2, FileText, History, Inbox, LayoutGrid, Mail, Route, Users, UsersRound, CalendarClock, Siren, Target, Bell, ToggleRight, FileCheck2, SlidersHorizontal, MessageSquareWarning, MessageSquarePlus, Headset, FileWarning, Radar, BookOpen } from "lucide-react";
+import { Suspense } from "react";
+import { BackButton } from "@/components/BackButton";
+import { Search, GitBranch, Smartphone, Boxes, ClipboardCheck, BadgeCent, ListChecks, Settings2, BookUser, Building2, Gauge, Landmark, MapPin, PackageCheck, ShieldAlert, Timer, Wallet, Percent, BarChart3, BookCheck, ClipboardList, FilePlus2, FileText, History, Inbox, LayoutGrid, Mail, Route, Users, UsersRound, CalendarClock, Siren, Target, Bell, ToggleRight, FileCheck2, SlidersHorizontal, MessageSquareWarning, MessageSquarePlus, Headset, FileWarning, Radar, BookOpen, Briefcase } from "lucide-react";
 import { isDesignatedEditor } from "@/server/domain/team-profiles";
 import { requireUser } from "../_lib/auth";
 import { themePreference } from "../_lib/theme";
 import { BankMark, Footer, Wordmark } from "@/components/Brand";
 import { AppearanceOptions } from "@/components/Appearance";
 import { IdleWatcher } from "@/components/IdleWatcher";
-import { MobileNavToggle, NavLink, WorkspaceSelect } from "@/components/NavLink";
+import { MobileNavToggle, NavGroup, NavLink, WorkspaceSelect } from "@/components/NavLink";
 import { ROLE_LABELS, isInitiatorRole, type Role } from "@/server/domain/roles";
 import { config } from "@/server/config";
 import { db } from "@/server/db";
@@ -13,6 +15,7 @@ import { signOutAction, switchWorkspaceAction } from "./shell-actions";
 import { retailScope as retailScopeFor } from "@/server/retail-reports";
 import { viewsFor, staffActionCount } from "@/server/staff/views";
 import { altphonesAccess, reviewQueueCount } from "@/server/altphones/views";
+import { wakeelboostAccess, wakeelboostOpenCount, wakeelboostQueueCount } from "@/server/wakeelboost/views";
 import { PWA_VIEW_ROLES } from "@/server/paywitharaf/roles";
 import { portfolioAccess } from "@/server/altphones/portfolio";
 import { migrationAccess } from "@/server/altphones/migration";
@@ -39,7 +42,7 @@ import "./araf-theme.css";
 
 const ic = { className: "icon", "aria-hidden": true } as const;
 /** Roles that review or approve requests: they get "Requests I approved". */
-const APPROVER_NAV_ROLES: readonly string[] = ["RBE", "UNIT_HEAD", "DIVISIONAL_HEAD", "TEAM_LEAD", "HEAD_OF_RETAIL_SALES", "HEAD_OF_UNIT", "OUTLET_SERVICE_SUPERVISOR", "MERCHANT_OFFICER_LEAD", "MERCHANT_OFFICER_HEAD", "ANM_LEAD_NORTH", "ANM_LEAD_SOUTH", "CX_CREDIT_REVIEWER", "CREDIT_OFFICER_1", "CREDIT_OFFICER_2", "CREDIT_OFFICER_3", "CREDIT_LEAD_1", "CREDIT_LEAD_2", "DISBURSEMENT_OFFICER_1", "DISBURSEMENT_OFFICER_2", "INVOICE_CONFIRMATION_OFFICER"];
+const APPROVER_NAV_ROLES: readonly string[] = ["RBE", "UNIT_HEAD", "UNIT_HEAD_PAYMENTS_COLLECTIONS", "DIVISIONAL_HEAD", "TEAM_LEAD", "HEAD_OF_RETAIL_SALES", "HEAD_OF_UNIT", "OUTLET_SERVICE_SUPERVISOR", "MERCHANT_OFFICER_LEAD", "MERCHANT_OFFICER_HEAD", "ANM_LEAD_NORTH", "ANM_LEAD_SOUTH", "CX_CREDIT_REVIEWER", "CREDIT_OFFICER_1", "CREDIT_OFFICER_2", "CREDIT_OFFICER_3", "CREDIT_LEAD_1", "CREDIT_LEAD_2", "DISBURSEMENT_OFFICER_1", "DISBURSEMENT_OFFICER_2", "INVOICE_CONFIRMATION_OFFICER"];
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const { session, roles } = await requireUser();
@@ -50,13 +53,16 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   // Team Leads and Unit Heads may also originate retail requests (never reviewing their own).
   const isInitiatorWs = (isInitiatorRole(ws) || ws === "TEAM_LEAD" || ws === "UNIT_HEAD" || ws === "MERCHANT_OFFICER_LEAD" || ws === "MERCHANT_OFFICER_HEAD") && !altWs;
   const alt = await altphonesAccess(db, session.staffId);
+  const wb = await wakeelboostAccess(db, session.staffId);
+  const wbOpen = wb.any ? await wakeelboostOpenCount(db, session.staffId, wb) : 0;
+  const wbQueue = wb.any ? await wakeelboostQueueCount(db, session.staffId) : 0;
   const altPortfolio = await portfolioAccess(db, session.staffId);
   const altMigration = (await migrationAccess(db, session.staffId)).view;
   const altLocations = (await locationAccess(db, session.staffId)).view;
   const altReviewCount = alt.reviewer ? await reviewQueueCount(db, session.staffId) : 0;
   const retailScope = await retailScopeFor(db, session.staffId);
   const pendingExceptions = Number((await db.query(`SELECT count(*) AS n FROM policy_exceptions pe JOIN applications a ON a.id = pe.application_id WHERE pe.status = 'REQUESTED' AND pe.requested_by <> $1 AND a.initiator_id <> $1 AND pe.approver_role IN (SELECT role FROM role_assignments WHERE staff_id = $1 AND active)`, [session.staffId])).rows[0].n);
-  const isApprover = roles.some((r) => ["HEAD_OF_RETAIL_SALES", "HEAD_OF_UNIT", "CREDIT_LEAD_1", "CREDIT_LEAD_2", "UNIT_HEAD", "DIVISIONAL_HEAD"].includes(r)) || pendingExceptions > 0;
+  const isApprover = roles.some((r) => ["HEAD_OF_RETAIL_SALES", "HEAD_OF_UNIT", "CREDIT_LEAD_1", "CREDIT_LEAD_2", "UNIT_HEAD", "UNIT_HEAD_PAYMENTS_COLLECTIONS", "DIVISIONAL_HEAD"].includes(r)) || pendingExceptions > 0;
   const isAdmin = roles.includes("SUPER_ADMIN");
   const canReport = roles.includes("SUPER_ADMIN") || roles.includes("REPORTING_ADMIN");
   const exceptions = isAdmin ? Number((await db.query("SELECT count(*) AS n FROM tasks WHERE status = 'OPEN' AND assignee_id IS NULL")).rows[0].n) : 0;
@@ -90,14 +96,14 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const teamEditor = roles.includes("TEAM_LEAD") && (await isDesignatedEditor(db, session.staffId));
   const isCad = roles.includes("DISBURSEMENT_OFFICER_1") || roles.includes("DISBURSEMENT_OFFICER_2");
   const icCount = icOfficer ? Number((await db.query("SELECT count(*) AS n FROM invoice_confirmations WHERE status = 'PENDING' AND officer_id = $1", [session.staffId])).rows[0].n) : 0;
-  const creditExceptionsView = roles.some((r) => ["SUPER_ADMIN", "UNIT_HEAD", "TEAM_LEAD", "DIVISIONAL_HEAD", "EXECUTIVE_VIEW", "REPORTING_ADMIN"].includes(r));
+  const creditExceptionsView = roles.some((r) => ["SUPER_ADMIN", "UNIT_HEAD", "UNIT_HEAD_PAYMENTS_COLLECTIONS", "TEAM_LEAD", "DIVISIONAL_HEAD", "EXECUTIVE_VIEW", "REPORTING_ADMIN"].includes(r));
   const showCxActivity = roles.some((r) => ["CREDIT_LEAD_1", "CREDIT_LEAD_2", "MERCHANT_OFFICER_HEAD", "CX_GROUP_HEAD", "SUPER_ADMIN"].includes(r));
   // The CRM menu must never take the app down (e.g. the web release goes live before the worker has applied migration 052).
   const crm = await crmPrincipal(db, session.staffId).catch(() => ({ staffId: session.staffId, active: true, isAdmin: false, isCxHead: false, leadTeams: [] as string[], officerTeams: [] as string[] }));
   const crmCounts = await crmNavCounts(db, crm).catch(() => ({ assigned: 0, unassigned: 0, escalated: 0 }));
   // Outstanding documents: initiators see their own, supervisors their team, admins and executives everything.
   const showOutstanding = roles.some((r) => ["SUPER_ADMIN", "REPORTING_ADMIN", "EXECUTIVE_VIEW", "DIVISIONAL_HEAD", "UNIT_HEAD", "TEAM_LEAD", "RBE", "RM", "MERCHANT_OFFICER_LEAD", "MERCHANT_OFFICER_HEAD"].includes(r));
-  const showReports = godsEye || roles.some((r) => ["SUPER_ADMIN", "REPORTING_ADMIN", "UNIT_HEAD", "DIVISIONAL_HEAD", "EXECUTIVE_VIEW", "RBE", "MERCHANT_OFFICER_HEAD"].includes(r));
+  const showReports = godsEye || roles.some((r) => ["SUPER_ADMIN", "REPORTING_ADMIN", "UNIT_HEAD", "UNIT_HEAD_PAYMENTS_COLLECTIONS", "DIVISIONAL_HEAD", "EXECUTIVE_VIEW", "RBE", "MERCHANT_OFFICER_HEAD"].includes(r));
   // Mobile bottom navigation: four destinations for the person's main job, plus More (the full menu).
   const approverOnly = !isInitiatorWs && roles.some((r) => APPROVER_NAV_ROLES.includes(r));
   const bottom: BottomItem[] = [
@@ -127,11 +133,15 @@ export default async function AppLayout({ children }: { children: React.ReactNod
             {roles.length > 1 && <span className="small muted switch-hint">Switch in your profile menu</span>}
           </div>
         )}
-        <div className="nav-section">
-          <span className="nav-title">Workspace</span>
+        <NavGroup title="Workspace" base={["/overview", "/desk", "/queue", "/notifications"]}>
           {!(roles.length === 1 && roles[0] === "STAFF_APPLICANT") && (
             <NavLink href="/overview" icon={<LayoutGrid {...ic} />}>
               Overview
+            </NavLink>
+          )}
+          {(isCad || roles.includes("PRE_DISBURSEMENT_OFFICER")) && (
+            <NavLink href="/desk" icon={<Wallet {...ic} />}>
+              My desk
             </NavLink>
           )}
           <NavLink href="/queue" count={queueCount} icon={<Inbox {...ic} />}>
@@ -140,10 +150,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           <NavLink href="/notifications" count={unread} icon={<Bell {...ic} />}>
             Notifications
           </NavLink>
-        </div>
+        </NavGroup>
         {(isInitiatorWs || roles.some((r) => APPROVER_NAV_ROLES.includes(r)) || roles.includes("RM")) && (
-          <div className="nav-section">
-            <span className="nav-title">Applications</span>
+          <NavGroup title="Applications" base={["/requests", "/offers", "/booked", "/wallet"]}>
             {isInitiatorWs && (
               <>
                 <NavLink href="/requests/new" icon={<FilePlus2 {...ic} />}>
@@ -170,11 +179,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
                 Requested Today
               </NavLink>
             )}
-          </div>
+          </NavGroup>
         )}
         {(icOfficer || isApprover || isDh || isCad || teamEditor || (showTracker && !altWs) || roles.includes("VENDOR_MANAGER")) && (
-          <div className="nav-section">
-            <span className="nav-title">Operations</span>
+          <NavGroup title="Operations" base={["/bouquets", "/team", "/disbursements", "/invoice-confirmation", "/exceptions", "/repayments", "/vendors"]}>
             {isDh && (
               <NavLink href="/bouquets" icon={<Landmark {...ic} />}>
                 Concurrence
@@ -210,14 +218,18 @@ export default async function AppLayout({ children }: { children: React.ReactNod
                 Vendor register
               </NavLink>
             )}
-          </div>
+          </NavGroup>
         )}
         {!altWs && (showOutstanding || showReports || showCxActivity || creditExceptionsView || showPerformance || godsEye || retailScope || (roles.includes("PRODUCT_CONFIG_APPROVER") && !isAdmin) || (canReport && (ws === "SUPER_ADMIN" || ws === "REPORTING_ADMIN"))) && (
-          <div className="nav-section">
-            <span className="nav-title">Performance and governance</span>
+          <NavGroup title="Performance and governance" base={["/performance", "/reports", "/dashboard", "/executive", "/admin/products"]}>
             {showPerformance && (
               <NavLink href="/performance" icon={<Target {...ic} />}>
                 {roles.includes("RM") || roles.includes("TEAM_LEAD") ? "My performance" : "Performance targets"}
+              </NavLink>
+            )}
+            {(showReports || showPerformance || showOutstanding) && (
+              <NavLink href="/portfolio" icon={<Wallet {...ic} />}>
+                Portfolio
               </NavLink>
             )}
             {showReports && (
@@ -267,7 +279,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
                 Product configuration
               </NavLink>
             )}
-          </div>
+          </NavGroup>
         )}
         {pwaView && (
           <div className="nav-section">
@@ -278,8 +290,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           </div>
         )}
         {(alt.any || altMigration || altLocations || altPortfolio) && (
-          <div className="nav-section">
-            <span className="nav-title">Altphones</span>
+          <NavGroup title="Altphones" base="/altphones">
             {alt.originator && (altWs || !isInitiatorRole(ws)) && (
               <>
                 <NavLink href="/altphones" exact icon={<Smartphone {...ic} />}>
@@ -325,10 +336,49 @@ export default async function AppLayout({ children }: { children: React.ReactNod
                 Altphones settings
               </NavLink>
             )}
-          </div>
+          </NavGroup>
         )}
-        <div className="nav-section">
-          <span className="nav-title">CRM</span>
+        {wb.any && (
+          <NavGroup title="WakeelBoost" base="/wakeelboost">
+            <NavLink href="/wakeelboost" exact icon={<Briefcase {...ic} />}>
+              Overview
+            </NavLink>
+            {wb.initiator && (
+              <NavLink href="/wakeelboost/new" icon={<FilePlus2 {...ic} />}>
+                New request
+              </NavLink>
+            )}
+            <NavLink href="/wakeelboost/queue" count={wbQueue} icon={<Inbox {...ic} />}>
+              My queue
+            </NavLink>
+            <NavLink href="/wakeelboost/requests" count={wbOpen} icon={<ClipboardList {...ic} />}>
+              All requests
+            </NavLink>
+            <NavLink href="/wakeelboost/processed" icon={<ListChecks {...ic} />}>
+              Processed
+            </NavLink>
+            <NavLink href="/wakeelboost/booked" icon={<BookCheck {...ic} />}>
+              Booked
+            </NavLink>
+            <NavLink href="/wakeelboost/documents" icon={<FileCheck2 {...ic} />}>
+              Documents
+            </NavLink>
+            <NavLink href="/wakeelboost/reports" icon={<BarChart3 {...ic} />}>
+              Reports
+            </NavLink>
+            {wb.oversight && (
+              <NavLink href="/wakeelboost/oversight" icon={<Gauge {...ic} />}>
+                Oversight
+              </NavLink>
+            )}
+            {wb.settings && (
+              <NavLink href="/wakeelboost/settings" icon={<Settings2 {...ic} />}>
+                Settings
+              </NavLink>
+            )}
+          </NavGroup>
+        )}
+        <NavGroup title="CRM" base="/crm">
           <NavLink href="/crm" exact icon={<Headset {...ic} />}>
             CRM Home
           </NavLink>
@@ -380,10 +430,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
               CRM configuration
             </NavLink>
           )}
-        </div>
+        </NavGroup>
         {staffOk && (
-          <div className="nav-section">
-            <span className="nav-title">Staff Salary Advance</span>
+          <NavGroup title="Staff Salary Advance" base={["/staff-request", "/staff-financing", "/admin/salary-register"]}>
             <NavLink href="/staff-request" count={myOfferCount} icon={<BadgeCent {...ic} />}>
               My salary advance
             </NavLink>
@@ -397,11 +446,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
                 Salary register
               </NavLink>
             )}
-          </div>
+          </NavGroup>
         )}
         {staffRetired && (staffQueueCount > 0 || roles.includes("SALARY_REGISTER_ADMIN") || isAdmin) && (
-          <div className="nav-section">
-            <span className="nav-title">Salary advance (retired)</span>
+          <NavGroup title="Salary advance (retired)" base={["/staff-financing", "/admin/salary-register"]}>
             {staffQueueCount > 0 && (
               <NavLink href="/staff-financing" count={staffQueueCount} icon={<ListChecks {...ic} />}>
                 Disbursements to finish
@@ -412,11 +460,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
                 Repayments and records
               </NavLink>
             )}
-          </div>
+          </NavGroup>
         )}
         {isAdmin && (
-          <div className="nav-section">
-            <span className="nav-title">Administration</span>
+          <NavGroup title="Administration" base={["/admin", "/vendors"]}>
             <NavLink href="/admin" exact icon={<LayoutGrid {...ic} />}>
               Overview
             </NavLink>
@@ -483,6 +530,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
             <NavLink href="/admin/insurance" icon={<ShieldAlert {...ic} />}>
               Insurance settings
             </NavLink>
+            <NavLink href="/admin/disbursement-routing" icon={<Route {...ic} />}>
+              Disbursement routing
+            </NavLink>
             <NavLink href="/admin/schedules" icon={<CalendarClock {...ic} />}>
               Scheduled emails
             </NavLink>
@@ -495,7 +545,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
             <NavLink href="/admin/audit" icon={<History {...ic} />}>
               Audit trail
             </NavLink>
-          </div>
+          </NavGroup>
         )}
         <div className="nav-foot small muted">Internal use only</div>
       </nav>
@@ -503,6 +553,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         <div className="topbar-left">
           <MobileNavToggle />
           <NavCollapseButton />
+          <Suspense fallback={null}>
+            <BackButton />
+          </Suspense>
           <span className="mobile-only">
             <Wordmark href="/overview" />
           </span>
