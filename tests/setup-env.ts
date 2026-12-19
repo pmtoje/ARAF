@@ -1,7 +1,9 @@
 import { loadEnv } from "../scripts/load-env";
+import { urlFor, workerName } from "./test-db";
 loadEnv();
 process.env.APP_ENV = "test";
-process.env.DATABASE_URL = process.env.TEST_DATABASE_URL ?? "postgres://wakeel:wakeel@localhost:5432/wakeel_test";
+// Each worker has its own copy of the test database (tests/test-db.ts).
+process.env.DATABASE_URL = urlFor(workerName(process.env.VITEST_POOL_ID ?? "1"));
 process.env.STORAGE_DRIVER = "local";
 process.env.STORAGE_LOCAL_DIR = ".data/test-objects";
 process.env.MAIL_DRIVER = "dev";
